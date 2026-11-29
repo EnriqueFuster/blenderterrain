@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
+import numpy as np
+
 from ..catalog import load_bundled_catalog
 from ..catalog.models import DatasetKind
 from ..core import (
@@ -168,6 +170,19 @@ def run_confirmed_acquisition_job(
             acquirer_factory=acquirer_factory,
             region=job.region,
         )
+        if prepared.acquired is None and (
+            bathymetry is None or not any(
+                np.any(
+                    (tile.classification != 0) & (tile.classification != 255)
+                    & (tile.elevation != tile.nodata) & (tile.elevation <= 0.0)
+                )
+                for tile in bathymetry.tiles
+            )
+        ):
+            raise NoCoverageError(
+                'Selected elevation source has no coverage for this ROI, and no valid '
+                'marine bathymetry is available. Choose another elevation product.'
+            )
         imagery_unavailable = False
         try:
             if has_imagery:
@@ -254,6 +269,8 @@ def run_confirmed_acquisition_job(
         return final_state
     except JobCancelled as exc:
         return finish_job_error(result_path, emit, JobState.CANCELLED, str(exc))
+    except NoCoverageError as exc:
+        return finish_job_error(result_path, emit, JobState.NO_COVERAGE, str(exc))
     except ProviderUnavailableError as exc:
         return finish_job_error(result_path, emit, JobState.NETWORK_ERROR, str(exc))
     except (

@@ -40,6 +40,12 @@ def main() -> None:
         assert "BLENDERTERRAIN_PT_acquisition" not in panel_ids
         assert hasattr(bpy.types.Scene, "blender_terrain_roi")
         properties = bpy.context.scene.blender_terrain_roi
+        if _cycle == 0:
+            assert properties.elevation_resolution == 'NATIVE'
+            assert properties.imagery_gsd == 'NATIVE'
+        # Broad regional smoke cases use Auto; Native is exercised on a small Swiss ROI.
+        properties.elevation_resolution = 'AUTO'
+        properties.imagery_gsd = 'AUTO'
         property_rna = type(properties).bl_rna.properties
         assert properties.bathymetry_mode == "GEBCO_2026"
         if _cycle == 0:
@@ -308,9 +314,15 @@ def main() -> None:
             "ESA_WORLDCOVER_S2_2021",
         } <= set(json.loads(properties.available_imagery_product_ids_json))
         properties.product = "CH_SWISSALTI3D"
+        properties.elevation_resolution = "NATIVE"
         properties.imagery_product = "CH_SWISSIMAGE_DOP10"
+        properties.east = 8.531
+        properties.north = 47.361
+        properties.imagery_gsd = "NATIVE"
         assert bpy.ops.blender_terrain.validate_roi() == {"FINISHED"}
+        assert math.isclose(properties.selected_imagery_gsd, 0.1, rel_tol=1e-6)
         assert properties.crs_summary == "EPSG:2056"
+        assert properties.selected_resolution == 0.5
         swiss_plan = job_controller._acquisition_plan_from_properties(
             properties,
             extension.blender_terrain.core.RegionOfInterest.from_geojson_geometry(
@@ -320,6 +332,8 @@ def main() -> None:
         assert {
             selection.product_id for selection in swiss_plan.selections.selections
         } == {"CH_SWISSALTI3D", "CH_SWISSIMAGE_DOP10", "GEBCO_2026"}
+        properties.imagery_gsd = "AUTO"
+        properties.elevation_resolution = "AUTO"
         properties.elevation_source = "LOCAL"
         assert properties.elevation_source == "LOCAL"
         properties.elevation_source = "ONLINE"

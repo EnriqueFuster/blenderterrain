@@ -42,6 +42,16 @@ class BytesRangeOpener:
         return RangeResponse(self.payload[start : end + 1], start, len(self.payload), status)
 
 
+def test_reports_source_size_limit_separately_from_invalid_http_ranges(tmp_path: Path) -> None:
+    opener = BytesRangeOpener(bytes(range(32)))
+    with pytest.raises(DownloadIntegrityError, match='size limit'):
+        HttpRangeReader(
+            'https://data.example.test/global.tif', tmp_path,
+            allowed_hosts=frozenset({'data.example.test'}),
+            maximum_source_bytes=16, block_bytes=8, opener=opener,
+        )
+
+
 def test_exposes_random_access_reader_as_seekable_stream() -> None:
     payload = b"0123456789"
     source = type(

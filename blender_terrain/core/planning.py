@@ -25,7 +25,7 @@ from .projection import project_work_area_bounds
 from .roi import BBoxWGS84
 
 ELEVATION_RESOLUTIONS = (0.5, 2.0, 5.0, 10.0, 20.0, 25.0, 50.0, 100.0, 200.0)
-IMAGERY_RESOLUTIONS = (0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0)
+IMAGERY_RESOLUTIONS = (0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0)
 MAX_ELEVATION_SAMPLES = 16_777_216
 PLANNING_WMS_TILE_DIMENSION = 4_096
 MAX_IMAGERY_PIXELS = 67_108_864
@@ -330,13 +330,23 @@ def _estimate_imagery(
 ) -> ImageryEstimate:
     if not math.isfinite(native_resolution) or native_resolution <= 0.0:
         raise UserInputError("Native imagery resolution must be positive")
+    # Blender RNA floats round to Float32 before crossing the worker boundary.
+    if requested_gsd is not None:
+        for supported in (native_resolution, *IMAGERY_RESOLUTIONS):
+            if math.isclose(requested_gsd, supported, rel_tol=1e-7, abs_tol=0.0):
+                requested_gsd = supported
+                break
     physical = estimate_bbox(bounds)
     candidates = (
         tuple(gsd for gsd in IMAGERY_RESOLUTIONS if gsd >= native_resolution)
         if requested_gsd is None
         else (requested_gsd,)
     )
-    if requested_gsd is not None and requested_gsd not in IMAGERY_RESOLUTIONS:
+    if (
+        requested_gsd is not None
+        and requested_gsd not in IMAGERY_RESOLUTIONS
+        and requested_gsd != native_resolution
+    ):
         raise UserInputError("Unsupported imagery resolution")
     if requested_gsd is not None and requested_gsd < native_resolution:
         raise UserInputError("Imagery resolution cannot be finer than the source data")

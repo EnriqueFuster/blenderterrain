@@ -7,9 +7,7 @@ import json
 import bpy
 
 from ..catalog.loader import load_bundled_catalog
-from ..catalog.models import AcquisitionMode
 from ..providers.registry import (
-    supports_catalog_availability,
     supports_imagery_discovery,
 )
 from .terrain_controls import (
@@ -108,10 +106,9 @@ def _draw_area_settings(layout: bpy.types.UILayout, context: bpy.types.Context) 
         row = inputs.row(align=True)
         row.operator("blender_terrain.copy_bbox", icon="COPYDOWN")
         row.operator("blender_terrain.paste_bbox", icon="PASTEDOWN")
-    inputs.operator(
-        "blender_terrain.validate_roi",
-        text="ROI Validated" if properties.is_valid else "Validate ROI",
-        icon="CHECKMARK" if properties.is_valid else "FILE_TICK",
+    inputs.label(
+        text="Area validated" if properties.is_valid else properties.validation_message,
+        icon="CHECKMARK" if properties.is_valid else "INFO",
     )
     layout.separator()
     if properties.is_valid:
@@ -143,61 +140,61 @@ def _draw_data_section(layout: bpy.types.UILayout, context: bpy.types.Context) -
 
 
 def _draw_online_settings(layout: bpy.types.UILayout, properties: object) -> None:
-    layout.row().prop(properties, "data_settings_tab", expand=True)
-    if properties.data_settings_tab == "ELEVATION":
-        products_loaded = properties.available_product_ids_json != "[]"
-        if products_loaded:
-            layout.prop(properties, "product")
-        product = load_bundled_catalog().product(properties.product)
-        if products_loaded and supports_catalog_availability(product.provider_id):
-            layout.operator("blender_terrain.check_product_availability", icon="WORLD_DATA")
-        if properties.product_availability_summary:
-            availability_box = layout.box()
-            availability_box.label(text=properties.product_availability_summary, icon="INFO")
-            for product, status, file_count in _availability_entries(
-                properties.product_availability_json
-            ):
-                if status == "AVAILABLE":
-                    text = f"{product}: available ({file_count} source file(s))"
-                    icon = "CHECKMARK"
-                elif status == "NO_COVERAGE":
-                    text = f"{product}: no coverage"
-                    icon = "CANCEL"
-                else:
-                    text = f"{product}: could not be checked"
-                    icon = "QUESTION"
-                availability_box.label(text=text, icon=icon)
-        _draw_elevation_output_settings(layout, properties)
-    else:
-        layout.prop(properties, "imagery_product")
-        imagery_product = (
-            None
-            if properties.imagery_product == "NONE"
-            else load_bundled_catalog().product(properties.imagery_product)
-        )
-        if (
-            imagery_product is not None
-            and imagery_product.capabilities.acquisition_mode is AcquisitionMode.WMS
+    parent = layout
+    elevation = parent.box()
+    elevation.label(text="Elevation", icon="MESH_GRID")
+    layout = elevation
+    products_loaded = properties.available_product_ids_json != "[]"
+    if products_loaded:
+        layout.prop(properties, "product")
+    product = load_bundled_catalog().product(properties.product)
+    if properties.product_availability_summary:
+        availability_box = layout.box()
+        availability_box.label(text=properties.product_availability_summary, icon="INFO")
+        for product, status, file_count in _availability_entries(
+            properties.product_availability_json
         ):
-            layout.prop(properties, "imagery_gsd", text="Resolution")
-        elif imagery_product is not None and supports_imagery_discovery(
-            imagery_product.id
-        ):
-            dates = layout.row(align=True)
-            dates.prop(properties, "imagery_start_date")
-            dates.prop(properties, "imagery_end_date")
-            layout.prop(properties, "imagery_max_cloud")
-        unavailable = _unavailable_imagery_entries(properties.unavailable_imagery_json)
-        if unavailable:
-            alternatives = layout.box()
-            alternatives.label(text="Unavailable Local Imagery", icon="INFO")
-            for name, coverage, reason in unavailable:
-                alternatives.label(
-                    text=f"{name} ({coverage} coverage): {reason}",
-                    icon="LOCKED",
-                )
+            if status == "AVAILABLE":
+                text = f"{product}: available ({file_count} source file(s))"
+                icon = "CHECKMARK"
+            elif status == "NO_COVERAGE":
+                text = f"{product}: no coverage"
+                icon = "CANCEL"
+            else:
+                text = f"{product}: could not be checked"
+                icon = "QUESTION"
+            availability_box.label(text=text, icon=icon)
+    _draw_elevation_output_settings(layout, properties)
+    layout = parent.box()
+    layout.label(text="Imagery", icon="IMAGE_DATA")
+    layout.prop(properties, "imagery_product")
+    imagery_product = (
+        None
+        if properties.imagery_product == "NONE"
+        else load_bundled_catalog().product(properties.imagery_product)
+    )
+    settings = layout
+    if imagery_product is not None and settings is not None:
+        settings.prop(properties, "imagery_gsd", text="Resolution")
+    if imagery_product is not None and settings is not None and supports_imagery_discovery(
+        imagery_product.id
+    ):
+        dates = settings.row(align=True)
+        dates.prop(properties, "imagery_start_date")
+        dates.prop(properties, "imagery_end_date")
+        settings.prop(properties, "imagery_max_cloud")
+    unavailable = _unavailable_imagery_entries(properties.unavailable_imagery_json)
+    if unavailable:
+        alternatives = layout.box()
+        alternatives.label(text="Unavailable Local Imagery", icon="INFO")
+        for name, coverage, reason in unavailable:
+            alternatives.label(
+                text=f"{name} ({coverage} coverage): {reason}",
+                icon="LOCKED",
+            )
+    _draw_terrain_layout(parent, properties)
     if properties.is_valid:
-        details = layout.box()
+        details = parent.box()
         details.label(text="Selected Data", icon="INFO")
         row = details.row(align=True)
         row.scale_y = 0.8
@@ -208,6 +205,12 @@ def _draw_online_settings(layout: bpy.types.UILayout, properties: object) -> Non
             else f"{properties.selected_resolution:g} m"
         )
         row.label(text=resolution_label)
+        source_resolution = (
+            load_bundled_catalog().product(properties.product).capabilities.native_resolution_m
+        )
+        details.label(
+            text=f'Source: {source_resolution:g} m · Output: {properties.selected_resolution:g} m'
+        )
         row = details.row(align=True)
         row.scale_y = 0.8
         row.label(text=f"Samples: {properties.sample_count:,}")
@@ -250,18 +253,23 @@ def _draw_local_settings(layout: bpy.types.UILayout, properties: object) -> None
             imagery.label(text=properties.local_imagery_summary, icon="CHECKMARK")
     else:
         imagery.label(text="Blender's default material will be used", icon="INFO")
+    _draw_terrain_layout(layout, properties)
 
 
 def _draw_elevation_output_settings(layout: bpy.types.UILayout, properties: object) -> None:
     layout.prop(properties, "elevation_resolution")
-    layout.prop(properties, "resource_profile")
-    layout.prop(properties, "tiling_mode")
+    if properties.elevation_source == "ONLINE":
+        layout.prop(properties, "bathymetry_mode")
+
+
+def _draw_terrain_layout(layout: bpy.types.UILayout, properties: object) -> None:
+    layout = layout.box()
+    layout.label(text='Terrain Layout', icon='MESH_GRID')
+    layout.prop(properties, "tiling_mode", text='Object Grid')
     if properties.tiling_mode == "MANUAL":
         row = layout.row(align=True)
         row.prop(properties, "manual_tile_rows")
         row.prop(properties, "manual_tile_columns")
-    if properties.elevation_source == "ONLINE":
-        layout.prop(properties, "bathymetry_mode")
 
 
 def _draw_acquisition_controls(layout: bpy.types.UILayout, properties: object) -> None:
@@ -272,9 +280,9 @@ def _draw_acquisition_controls(layout: bpy.types.UILayout, properties: object) -
     discover.operator(
         "blender_terrain.discover_sources",
         text=(
-            "Inspect Local Sources"
+            "Refresh Local Sources"
             if properties.elevation_source == "LOCAL"
-            else "Discover Sources to Check Data Availability"
+            else "Refresh Availability"
         ),
         icon="VIEWZOOM",
     )

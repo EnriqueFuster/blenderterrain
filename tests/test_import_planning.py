@@ -20,6 +20,16 @@ def create_import_plan(*args: object, **kwargs: object):
 
 
 class ImportPlanningTests(unittest.TestCase):
+    def test_native_swissimage_accepts_blender_float_precision(self) -> None:
+        plan = _create_import_plan(
+            BBoxWGS84(7.4215, 46.9361, 7.4220, 46.9366),
+            'CH_SWISSSURFACE3D_RASTER', 0.5, True, 0.10000000149011612,
+            native_resolution_override=0.5,
+            imagery_native_resolution_metres=0.1,
+            use_global_utm=True,
+        )
+        self.assertEqual(plan.imagery.gsd_metres, 0.1)
+
     def test_auto_respects_each_products_native_resolution(self) -> None:
         bounds = BBoxWGS84(-0.39, 39.46, -0.37, 39.48)
 

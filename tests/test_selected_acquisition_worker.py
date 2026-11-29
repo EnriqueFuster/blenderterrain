@@ -6,6 +6,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import numpy as np
+import pytest
 
 from blender_terrain.catalog import (
     AcquisitionPlan,
@@ -334,8 +335,9 @@ def test_worker_delivers_independently_selected_elevation_bathymetry_and_imagery
     assert any(event["state"] == "DOWNLOADING_IMAGERY" for event in events)
 
 
+@pytest.mark.parametrize('marine', [True, False])
 def test_worker_builds_confirmed_bathymetry_when_glo30_has_no_ocean_data(
-    tmp_path: Path,
+    tmp_path: Path, marine: bool,
 ) -> None:
     catalog = load_bundled_catalog()
     roi = BBoxWGS84(1.5, 54.5, 1.502, 54.502)
@@ -407,6 +409,8 @@ def test_worker_builds_confirmed_bathymetry_when_glo30_has_no_ocean_data(
             elevation_path = cache_directory / "bathymetry.npy"
             tid_path = cache_directory / "tid.npy"
             values = np.linspace(-40.0, -15.0, 32 * 32, dtype=np.float32).reshape(32, 32)
+            if not marine:
+                values *= -1.0
             write_elevation_window(elevation_path, values, bounds, -32768.0)
             write_elevation_window(
                 tid_path,
@@ -435,6 +439,10 @@ def test_worker_builds_confirmed_bathymetry_when_glo30_has_no_ocean_data(
     payload = json.loads(job_path.with_name("result.json").read_text(encoding="utf-8"))
     events = (job_path.with_name("events.jsonl")).read_text(encoding="utf-8")
 
+    if not marine:
+        assert state.value == 'NO_COVERAGE'
+        assert 'no valid marine bathymetry' in payload['error']
+        return
     assert state.value == "COMPLETE_WITH_WARNINGS"
     assert payload["elevation_paths"] == []
     assert payload["imagery_paths"] == []

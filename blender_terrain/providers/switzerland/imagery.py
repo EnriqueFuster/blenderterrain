@@ -49,7 +49,8 @@ from .swisstopo import (
 
 PRODUCT_ID = "CH_SWISSIMAGE_DOP10"
 _SUPPORTED_RESOLUTIONS = frozenset({0.1, 2.0})
-_MAXIMUM_SOURCE_BYTES = 100_000_000
+# Published 1 km RGB COGs can exceed 389 MB; reads remain windowed and bounded.
+_MAXIMUM_SOURCE_BYTES = 1_000_000_000
 _MAXIMUM_WINDOW_PIXELS = 16_777_216
 
 
@@ -176,8 +177,12 @@ class SwisstopoImageryAcquirer:
                     window.row, window.column, window.height, window.width
                 )
                 exact = reader.georeference.window_bounds(window)
-                if data.dtype != np.float32 or data.ndim != 3 or data.shape[2] != 3:
-                    raise RasterFormatError("SWISSIMAGE window must contain three RGB bands")
+                if data.dtype != np.float32 or data.ndim != 3 or data.shape[2] not in {3, 4}:
+                    raise RasterFormatError("SWISSIMAGE window must contain RGB or RGBA bands")
+                if data.shape[2] == 4:
+                    opaque = data[:, :, 3] > 0
+                    data = data[:, :, :3].copy()
+                    data[~opaque] = reader.nodata
                 data = _reduce_rgb(data, reader.nodata, reduction)
                 path.unlink(missing_ok=True)
                 path.with_suffix(".npy.json").unlink(missing_ok=True)

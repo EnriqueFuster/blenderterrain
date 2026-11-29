@@ -63,7 +63,7 @@ def test_reprojects_rgbnir_window_to_planned_png(tmp_path: Path) -> None:
 
 
 def test_preserves_uint8_orthophoto_samples_without_reflectance_stretch(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     roi = BBoxWGS84(8.53, 47.36, 8.531, 47.361)
     plan = create_import_plan(
@@ -85,6 +85,10 @@ def test_preserves_uint8_orthophoto_samples_without_reflectance_stretch(
         ("B04", "B03", "B02"),
     )
 
+    def unexpected_transform(*args, **kwargs):
+        pytest.fail('Matching source and destination CRS must not create a transformer')
+
+    monkeypatch.setattr('pyproj.Transformer.from_crs', unexpected_transform)
     outputs = process_imagery_windows(
         (source,),
         plan,

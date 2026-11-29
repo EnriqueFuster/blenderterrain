@@ -130,7 +130,10 @@ def _invalidate_validation(properties: object, context: bpy.types.Context) -> No
     if properties.internal_update:
         return
     properties.is_valid = False
-    properties.validation_message = "Options changed; validate ROI again"
+    properties.validation_message = "Checking area and selected sources…"
+    from .job_controller import schedule_source_check
+
+    schedule_source_check(context)
     properties.discovery_summary = ""
     properties.discovery_ready = False
     properties.delivery_ready = False
@@ -157,6 +160,17 @@ def _data_source_changed(properties: object, context: bpy.types.Context) -> None
     properties.available_imagery_product_ids_json = "[]"
 
 
+def requested_elevation_resolution(properties: object) -> float | None:
+    """Resolve Auto, Native and explicit spacing consistently at UI job boundaries."""
+    if properties.elevation_resolution == 'AUTO':
+        return None
+    if properties.elevation_resolution == 'NATIVE':
+        if properties.elevation_source == 'LOCAL':
+            return properties.local_native_resolution or None
+        return load_bundled_catalog().product(properties.product).capabilities.native_resolution_m
+    return float(properties.elevation_resolution)
+
+
 def _product_changed(properties: object, context: bpy.types.Context) -> None:
     """Reset incompatible output options when the native product changes."""
 
@@ -167,7 +181,7 @@ def _product_changed(properties: object, context: bpy.types.Context) -> None:
     except KeyError:
         native_resolution = 0.0
     if (
-        properties.elevation_resolution != "AUTO"
+        properties.elevation_resolution not in {"AUTO", "NATIVE"}
         and float(properties.elevation_resolution) < native_resolution
     ):
         properties.elevation_resolution = "AUTO"
@@ -401,8 +415,12 @@ class BLENDERTERRAIN_ROIProperties(bpy.types.PropertyGroup):
         items=(
             (
                 "AUTO",
-                "Auto",
-                "Choose the finest resolution that fits the selected resource profile",
+                "Auto — Fit Area Size",
+                "Choose the finest source-compatible resolution within the processing budget",
+            ),
+            (
+                "NATIVE", "Native — Source Resolution",
+                "Preserve source spacing; reject oversized jobs",
             ),
             *tuple(
                 (
@@ -413,7 +431,7 @@ class BLENDERTERRAIN_ROIProperties(bpy.types.PropertyGroup):
                 for value in (0.5, 1, 2, 5, 10, 20, 25, 50, 100, 200)
             ),
         ),
-        default="AUTO",
+        default="NATIVE",
         update=_invalidate_validation,
     )
     resource_profile: EnumProperty(
@@ -428,6 +446,7 @@ class BLENDERTERRAIN_ROIProperties(bpy.types.PropertyGroup):
             ("LARGE", "Large (may freeze Blender)", "Higher limits may exhaust RAM or GPU memory"),
         ),
         default="BALANCED",
+        options={"HIDDEN"},
         update=_invalidate_validation,
     )
     tiling_mode: EnumProperty(
@@ -499,16 +518,19 @@ class BLENDERTERRAIN_ROIProperties(bpy.types.PropertyGroup):
         name="Imagery GSD",
         items=(
             ("AUTO", "Auto", "Choose the finest safe GSD"),
+            ("NATIVE", "Native", "Preserve the selected product's native pixel spacing"),
             *tuple(
                 (str(value), f"{value} m", "Texture ground sample distance")
-                for value in (0.25, 0.5, 1, 2, 5)
+                for value in (0.1, 0.25, 0.5, 1, 2, 5, 10)
             ),
         ),
-        default="AUTO",
+        default="NATIVE",
         update=_invalidate_validation,
     )
 
     is_valid: BoolProperty(default=False, options={"HIDDEN"})
+    show_elevation_settings: BoolProperty(default=False, options={"HIDDEN"})
+    show_imagery_settings: BoolProperty(default=False, options={"HIDDEN"})
     validation_message: StringProperty(default="ROI has not been validated", options={"HIDDEN"})
     crs_summary: StringProperty(default="", options={"HIDDEN"})
     area_square_metres: FloatProperty(default=0.0, options={"HIDDEN"})

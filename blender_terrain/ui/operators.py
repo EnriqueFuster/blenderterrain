@@ -31,6 +31,7 @@ from ..io.roi_files import read_roi_file
 from ..io.roi_map_server import ROIMapSession
 from ..providers.registry import projected_work_areas, supports_catalog_availability
 from . import job_controller
+from .properties import requested_elevation_resolution
 from .terrain_bake import bake_and_merge_terrain
 from .terrain_builder import (
     collection_for_import,
@@ -284,15 +285,13 @@ class BLENDERTERRAIN_OT_validate_roi(bpy.types.Operator):
                 raise UserInputError(
                     "The availability check found no coverage for this product and ROI"
                 )
-            elevation_limit, imagery_limit = RESOURCE_PROFILES[properties.resource_profile]
+            elevation_limit, imagery_limit = RESOURCE_PROFILES['BALANCED']
+            if local_inspection is not None:
+                properties.local_native_resolution = local_inspection.native_resolution_metres
             plan = create_import_plan(
                 bounds=bounds,
                 product=properties.product,
-                elevation_resolution_metres=(
-                    None
-                    if properties.elevation_resolution == "AUTO"
-                    else float(properties.elevation_resolution)
-                ),
+                elevation_resolution_metres=requested_elevation_resolution(properties),
                 use_imagery=(
                     properties.imagery_product != "NONE"
                     and properties.elevation_source == "ONLINE"
@@ -300,7 +299,12 @@ class BLENDERTERRAIN_OT_validate_roi(bpy.types.Operator):
                 imagery_gsd_metres=(
                     None
                     if properties.imagery_gsd == "AUTO"
-                    else float(properties.imagery_gsd)
+                    else (
+                        load_bundled_catalog().product(properties.imagery_product)
+                        .capabilities.native_resolution_m
+                        if properties.imagery_gsd == "NATIVE"
+                        else float(properties.imagery_gsd)
+                    )
                 ),
                 manual_tile_rows=(
                     properties.manual_tile_rows if properties.tiling_mode == "MANUAL" else None
@@ -411,6 +415,7 @@ class BLENDERTERRAIN_OT_validate_roi(bpy.types.Operator):
             )
         )
         self.report({"INFO"}, properties.validation_message)
+        job_controller.schedule_source_check(context)
         return {"FINISHED"}
 
 

@@ -185,12 +185,16 @@ class HttpRangeReader:
         if status != 206 or match is None:
             raise DownloadIntegrityError("Remote raster source did not honor HTTP Range")
         start, end, total = (int(value) for value in match.groups())
+        if total > self._maximum_source_bytes:
+            raise DownloadIntegrityError(
+                f'Remote raster exceeds the source size limit '
+                f'({total:,} bytes > {self._maximum_source_bytes:,} bytes)'
+            )
         expected = min(length, total - offset)
         if (
             start != offset
             or end != offset + expected - 1
             or len(payload) != expected
-            or total > self._maximum_source_bytes
         ):
             raise DownloadIntegrityError("Remote raster returned an invalid byte range")
         return payload, total

@@ -72,12 +72,14 @@ wheels before building. Do not install dependencies with pip from Blender.
 
 1. Choose **Download Official Data** or **Use Local Rasters**.
 2. For online data, define and validate an area of interest.
-3. Choose elevation, imagery, resolution, resource profile, terrain division and marine mode.
+3. Choose elevation, imagery, resolutions, terrain layout and marine mode.
 4. Discover the sources, review the selection, then download and prepare the data.
 5. Create the terrain and adjust displacement and subdivision in **Imported Terrain**.
 6. Optionally export prepared GeoTIFFs, pack imagery, or bake and merge the terrain.
 
-Start with a small ROI and the **Balanced** resource profile. Native high-resolution data over a
+Start with a small ROI and **Auto** resolution. **Native** preserves the source spacing;
+oversized requests are rejected rather than silently reduced. Automatic resolution fits
+the internal processing budget. Native high-resolution data over a
 large area can require millions of samples and substantial cache, RAM and GPU memory. Preflight
 rejects requests beyond the selected safety profile.
 

@@ -17,7 +17,6 @@ from ..models import ProjectedBounds
 from .crs import CRSInfo
 from .imagery import plan_texture_tiles
 from .planning import ImportPlan
-from .projection import project_arrays_to_wgs84
 
 _BLACK_REFLECTANCE = 0.02
 _WHITE_REFLECTANCE = 0.40
@@ -98,18 +97,33 @@ def _reproject_request(
         (bounds.east - bounds.west) / width
     )
     block_rows = 256
+    from pyproj import Transformer
+
+    transformers = {
+        epsg: Transformer.from_crs(crs.epsg, epsg, always_xy=True)
+        for epsg in {reader.georeference.epsg for reader in readers}
+        if epsg != crs.epsg
+    }
     for start in range(0, height, block_rows):
         stop = min(height, start + block_rows)
         northings = bounds.north - (np.arange(start, stop, dtype=np.float64) + 0.5) * (
             (bounds.north - bounds.south) / height
         )
         x, y = np.meshgrid(eastings, northings)
-        longitude, latitude = project_arrays_to_wgs84(x, y, crs)
+        coordinates = {crs.epsg: (x, y)}
         block = output[start:stop]
         block_covered = covered[start:stop]
         for reader in readers:
             geo = reader.georeference
-            source_x, source_y = _source_coordinates(longitude, latitude, geo.epsg)
+            if geo.epsg not in coordinates:
+                coordinates[geo.epsg] = transformers[geo.epsg].transform(x, y)
+            source_x, source_y = coordinates[geo.epsg]
+            west, south, east, north = geo.bounds(reader.data.shape[1], reader.data.shape[0])
+            if (
+                source_x.max() < west or source_x.min() > east
+                or source_y.max() < south or source_y.min() > north
+            ):
+                continue
             columns = np.rint((source_x - geo.origin_x) / geo.pixel_width - 0.5).astype(int)
             rows = np.rint((geo.origin_y - source_y) / -geo.pixel_height - 0.5).astype(int)
             valid = (
@@ -144,18 +158,6 @@ def _reproject_request(
     if not covered.any():
         raise NoCoverageError("Imagery source does not cover this texture tile")
     return output
-
-
-def _source_coordinates(
-    longitude: NDArray[np.float64], latitude: NDArray[np.float64], epsg: int
-) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    if epsg == 4326:
-        return longitude, latitude
-    from pyproj import Transformer
-
-    transformer = Transformer.from_crs(4326, epsg, always_xy=True)
-    x, y = transformer.transform(longitude, latitude)
-    return np.asarray(x, dtype=np.float64), np.asarray(y, dtype=np.float64)
 
 
 def _natural_colour_rgb(reflectance: NDArray[np.float32]) -> NDArray[np.uint8]:

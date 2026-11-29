@@ -30,7 +30,7 @@ from ..core import (
     inspect_local_imagery,
     resolve_local_elevation_paths,
 )
-from ..errors import JobFormatError, UserInputError
+from ..errors import BlenderTerrainError, JobFormatError, UserInputError
 from ..jobs.acquisition_job import AcquisitionJob
 from ..jobs.models import DiscoveryJob, JobState
 from ..jobs.storage import (
@@ -47,6 +47,7 @@ from ..providers.registry import (
     supports_catalog_availability,
     supports_imagery_discovery,
 )
+from .properties import requested_elevation_resolution
 
 _POLL_INTERVAL_SECONDS = 0.25
 _TERMINAL_STATES = {
@@ -126,6 +127,44 @@ def schedule_interrupted_job_recovery() -> None:
 
 def _recover_interrupted_jobs_on_timer() -> None:
     recover_interrupted_jobs()
+
+
+_automatic_check_due = 0.0
+_automatic_check_scene = ""
+
+
+def schedule_source_check(context: bpy.types.Context) -> None:
+    """Debounce edits and run validation on Blender's main thread."""
+
+    global _automatic_check_due, _automatic_check_scene
+    if context.scene is None:
+        return
+    _automatic_check_scene = context.scene.name
+    _automatic_check_due = time.monotonic() + 0.8
+    if not bpy.app.timers.is_registered(_automatic_source_check):
+        bpy.app.timers.register(_automatic_source_check, first_interval=0.8)
+
+
+def _automatic_source_check() -> float | None:
+    remaining = _automatic_check_due - time.monotonic()
+    if remaining > 0:
+        return remaining
+    if bpy.context.scene is None or bpy.context.scene.name != _automatic_check_scene:
+        return None
+    properties = bpy.context.scene.blender_terrain_roi
+    if properties.job_active:
+        return 0.5
+    try:
+        if not properties.is_valid and bpy.ops.blender_terrain.validate_roi() != {"FINISHED"}:
+            return None
+        if not properties.discovery_ready and (
+            bpy.app.online_access or properties.elevation_source == "LOCAL"
+        ):
+            start_discovery(bpy.context)
+    except (BlenderTerrainError, RuntimeError, OSError, ValueError) as exc:
+        properties.validation_message = str(exc).removeprefix("Error: ")
+        properties.job_message = properties.validation_message
+    return None
 
 
 def start_discovery(context: bpy.types.Context) -> None:
@@ -242,7 +281,7 @@ def _start_imagery_discovery_worker(context: bpy.types.Context, properties: Any)
 def _acquisition_job_from_properties(properties: Any, task_id: str) -> AcquisitionJob:
     region = RegionOfInterest.from_geojson_geometry(json.loads(properties.roi_geometry_json))
     plan = _acquisition_plan_from_properties(properties, region)
-    elevation_limit, imagery_limit = RESOURCE_PROFILES[properties.resource_profile]
+    elevation_limit, imagery_limit = RESOURCE_PROFILES['BALANCED']
     return AcquisitionJob(
         task_id,
         properties.import_id,
@@ -262,9 +301,7 @@ def _acquisition_plan_from_properties(properties: Any, region: RegionOfInterest)
     product = catalog.product(properties.product)
     layer = LayerRequest(
         product.capabilities.kind,
-        None
-        if properties.elevation_resolution == "AUTO"
-        else float(properties.elevation_resolution),
+        requested_elevation_resolution(properties),
     )
     layers = [layer]
     selections = [
@@ -503,6 +540,8 @@ def shutdown() -> None:
     """Stop monitoring and terminate only the worker owned by this extension."""
 
     global _active_job
+    if bpy.app.timers.is_registered(_automatic_source_check):
+        bpy.app.timers.unregister(_automatic_source_check)
     if bpy.app.timers.is_registered(_recover_interrupted_jobs_on_timer):
         bpy.app.timers.unregister(_recover_interrupted_jobs_on_timer)
     if bpy.app.timers.is_registered(_poll_active_job):
@@ -775,17 +814,13 @@ def _job_from_properties(task_id: str, import_id: str, properties: Any) -> Disco
             if properties.elevation_source == "LOCAL" and properties.use_local_imagery
             else None
         )
-        elevation_limit, imagery_limit = RESOURCE_PROFILES[properties.resource_profile]
+        elevation_limit, imagery_limit = RESOURCE_PROFILES['BALANCED']
         return DiscoveryJob(
             task_id=task_id,
             import_id=import_id,
             bounds=region.bounds,
             product=properties.product,
-            elevation_resolution_metres=(
-                None
-                if properties.elevation_resolution == "AUTO"
-                else float(properties.elevation_resolution)
-            ),
+            elevation_resolution_metres=requested_elevation_resolution(properties),
             use_imagery=(
                 properties.imagery_product != "NONE"
                 if properties.elevation_source == "ONLINE"
@@ -794,7 +829,12 @@ def _job_from_properties(task_id: str, import_id: str, properties: Any) -> Disco
             imagery_gsd_metres=(
                 None
                 if properties.elevation_source == "LOCAL" or properties.imagery_gsd == "AUTO"
-                else float(properties.imagery_gsd)
+                else (
+                    load_bundled_catalog().product(properties.imagery_product)
+                    .capabilities.native_resolution_m
+                    if properties.imagery_gsd == "NATIVE"
+                    else float(properties.imagery_gsd)
+                )
             ),
             manual_tile_rows=(
                 properties.manual_tile_rows if properties.tiling_mode == "MANUAL" else None

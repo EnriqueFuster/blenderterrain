@@ -137,6 +137,10 @@ def prepare_confirmed_elevation(
         use_global_utm=product.jurisdiction == "global",
         working_crs_epsg=None if product.wms is None else product.wms.crs_epsg,
         work_areas_override=projected_work_areas(product, plan.request.roi),
+        imagery_native_resolution_metres=(
+            0.25 if imagery_selection is None
+            else catalog.product(imagery_selection.product_id).capabilities.native_resolution_m
+        ),
     )
     resolved_request = LayerRequest(
         layer_request.kind,
