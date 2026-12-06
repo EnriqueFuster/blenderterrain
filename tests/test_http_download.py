@@ -13,6 +13,18 @@ from blender_terrain.io.http_download import download_public_tiff
 TIFF = b"II*\x00\x08\x00\x00\x00\x00"
 
 
+def test_plain_http_requires_explicit_host_permission(tmp_path):
+    url='http://ftpcdd.cnig.es/source.tif'
+    with pytest.raises(ValueError):
+        download_public_tiff(url,tmp_path,'source.tif',maximum_bytes=100)
+    result=download_public_tiff(url,tmp_path,'source.tif',maximum_bytes=100,
+        trusted_http_hosts=frozenset({'ftpcdd.cnig.es'}),opener=SequenceOpener([Response(TIFF)]))
+    assert result.path.read_bytes()==TIFF
+    with pytest.raises(ValueError):
+        download_public_tiff('http://other.invalid/source.tif',tmp_path,'other.tif',
+            maximum_bytes=100,trusted_http_hosts=frozenset({'ftpcdd.cnig.es'}))
+
+
 class Response(BytesIO):
     def __init__(self, payload: bytes, content_type: str = "image/tiff") -> None:
         super().__init__(payload)

@@ -644,7 +644,9 @@ def _parse_affine_transform(
     tiepoint = _numeric_values(tags, _MODEL_TIEPOINT, 6)
     if scale[0] <= 0 or scale[1] <= 0:
         raise RasterFormatError("GeoTIFF pixel scale must be positive")
-    if scale[2] != 0 or tiepoint[2] != 0 or tiepoint[5] != 0:
+    # Some elevation TIFFs declare an identity Z scale. This does not change
+    # their samples or XY grid; actual vertical transforms remain unsupported.
+    if scale[2] not in {0, 1} or tiepoint[2] != 0 or tiepoint[5] != 0:
         raise RasterFormatError("GeoTIFF vertical model coordinates are not supported")
     return (
         float(tiepoint[3] - tiepoint[0] * scale[0]),

@@ -16,10 +16,12 @@ from ..core import (
 )
 from ..core.acquisition import RasterAcquirer
 from ..errors import (
+    DownloadAuthorizationRequired,
     DownloadIntegrityError,
     JobCancelled,
     JobFormatError,
     NoCoverageError,
+    ProviderContractChanged,
     ProviderUnavailableError,
     RasterFormatError,
     UserInputError,
@@ -271,9 +273,12 @@ def run_confirmed_acquisition_job(
         return finish_job_error(result_path, emit, JobState.CANCELLED, str(exc))
     except NoCoverageError as exc:
         return finish_job_error(result_path, emit, JobState.NO_COVERAGE, str(exc))
+    except ProviderContractChanged as exc:
+        return finish_job_error(result_path, emit, JobState.PROVIDER_CHANGED, str(exc))
     except ProviderUnavailableError as exc:
         return finish_job_error(result_path, emit, JobState.NETWORK_ERROR, str(exc))
     except (
+        DownloadAuthorizationRequired,
         DownloadIntegrityError,
         JobFormatError,
         RasterFormatError,

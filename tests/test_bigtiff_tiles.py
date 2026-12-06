@@ -352,6 +352,7 @@ def _write_minimal_bigtiff(
     model_y: float = 200.0,
     scale: float = 1.0,
     nodata: str = "-9999",
+    vertical_scale: float = 0.0,
 ) -> None:
     if values.dtype not in {
         np.dtype("<f4"),
@@ -383,7 +384,7 @@ def _write_minimal_bigtiff(
     )
     entry_count = 15 + bool(metadata)
     external_values_offset = 16 + 8 + entry_count * 20 + 8
-    pixel_scale = struct.pack("<3d", 2.0, 2.0, 0.0)
+    pixel_scale = struct.pack("<3d", 2.0, 2.0, vertical_scale)
     tiepoint = struct.pack("<6d", 0.0, 0.0, 0.0, model_x, model_y, 0.0)
     geo_keys = struct.pack(
         "<16H",

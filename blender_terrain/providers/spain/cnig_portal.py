@@ -220,6 +220,12 @@ class CNIGPortalClient:
             (".tif", ".tiff")
         ):
             raise DownloadIntegrityError("Downloader only accepts catalog COG TIFF items")
+        if item.product is not CnigProduct.PNOA_MA:
+            from .cnig_batch import download_official_item
+
+            return download_official_item(
+                item, cache_directory, maximum_bytes, progress_callback
+            )
         cache_directory.mkdir(parents=True, exist_ok=True)
         destination = safe_destination(cache_directory, item.filename)
         if destination.exists():
@@ -318,6 +324,60 @@ class CNIGPortalClient:
             raise
         finalize_part(part_path, destination)
         return destination
+
+    def prepare_batch_download(self, item: CnigCatalogItem) -> str:
+        """Follow the public anonymous basket flow for one selected sheet.
+
+        Each downloader uses its own session. No browser authorization tokens are
+        manufactured; a changed/interactive flow must fail instead of bypassing it.
+        """
+        def request(path: str, form: dict[str, str] | None = None) -> str:
+            return self._request(
+                BASE_URL + path,
+                data=urlencode(form).encode() if form is not None else None,
+                maximum_bytes=1_048_576,
+            )
+
+        detail = request(f"detalleArchivo?sec={item.sequential_id}")
+        if "checkFile" not in detail:
+            raise CatalogContractChanged("CNIG basket action changed")
+        try:
+            added = json.loads(request(f"checkFile?secuencial={item.sequential_id}"))
+        except json.JSONDecodeError as exc:
+            raise CatalogContractChanged("CNIG basket did not return JSON") from exc
+        if not isinstance(added, dict) or added.get("msj") != "OK" or added.get("totalFiles") != 1:
+            raise DownloadAuthorizationRequired("CNIG did not authorize the selected sheet basket")
+        basket = request("listaFicheros")
+        if "cargarLicencias" not in basket:
+            raise CatalogContractChanged("CNIG basket continuation changed")
+        survey = request("cargarLicencias", {"totatlFilesDesc": "1"})
+        if "soloDescargar" not in survey:
+            raise DownloadAuthorizationRequired("CNIG requires interactive license acceptance")
+        confirmation = request("encuesta", {"accion": "soloDescargar", "encAreas": ""})
+        if "prepararDescargaAuto" not in confirmation:
+            raise CatalogContractChanged("CNIG batch preparation action changed")
+        try:
+            prepared = json.loads(request("prepararDescargaAuto", {
+                "g-recaptcha-response": "", "sesCodLic": "", "codLicAnt": "", "errDescarga": "",
+            }))
+        except json.JSONDecodeError as exc:
+            raise CatalogContractChanged("CNIG batch preparation did not return JSON") from exc
+        if not isinstance(prepared, dict) or prepared.get("success") is not True:
+            raise DownloadAuthorizationRequired(
+                "CNIG did not authorize the official batch download; no bypass was attempted"
+            )
+        return request("descargaAuto")
+
+    def resolve_batch_download(self, item: CnigCatalogItem) -> str:
+        """Read the same authorized list resource consumed by the official client."""
+        from .cnig_batch import parse_batch_code, parse_batch_list
+
+        code = parse_batch_code(self.prepare_batch_download(item))
+        listing = self._request(
+            BASE_URL + 'generarFichero.do?' + urlencode({'codLicencia':code}),
+            maximum_bytes=65_536,
+        )
+        return parse_batch_list(listing,item)
 
     @staticmethod
     def _parse_download_initialization(body: str, expected_sequence: str) -> str:

@@ -76,10 +76,11 @@ def download_public_tiff(
     opener: _Opener | None = None,
     sleeper: Callable[[float], None] = time.sleep,
     not_found_is_no_coverage: bool = False,
+    trusted_http_hosts: frozenset[str] = frozenset(),
 ) -> DownloadedAsset:
-    """Download one direct HTTPS TIFF or reuse a structurally valid cached file."""
+    """Download a TIFF; plain HTTP requires an explicit trusted host."""
 
-    _validate_request(url, maximum_bytes, timeout_seconds, retries)
+    _validate_request(url, maximum_bytes, timeout_seconds, retries, trusted_http_hosts)
     cache_directory.mkdir(parents=True, exist_ok=True)
     destination = safe_destination(cache_directory, filename)
     if destination.exists():
@@ -187,10 +188,15 @@ def _declared_size(headers: Message, maximum_bytes: int) -> int | None:
 
 
 def _validate_request(
-    url: str, maximum_bytes: int, timeout_seconds: float, retries: int
+    url: str, maximum_bytes: int, timeout_seconds: float, retries: int,
+    trusted_http_hosts: frozenset[str] = frozenset(),
 ) -> None:
     parsed = urlsplit(url)
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+    permitted_http = parsed.scheme == 'http' and parsed.hostname in trusted_http_hosts
+    if (
+        (parsed.scheme != "https" and not permitted_http)
+        or not parsed.hostname or parsed.username or parsed.password
+    ):
         raise ValueError("Public raster URL must be an HTTPS URL without credentials")
     if maximum_bytes <= 0 or timeout_seconds <= 0 or retries < 0:
         raise ValueError("Download limits, timeout, and retry count are invalid")

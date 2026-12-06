@@ -14,7 +14,6 @@ from ...core.delivery import TransferProgress
 from ...core.planning import create_import_plan
 from ...core.roi import BBoxWGS84
 from ...errors import JobCancelled
-from ...io.tiff_validation import validate_tiff_header
 from .cnig_discovery import discover_sources
 from .cnig_models import CnigCatalogItem, CnigCatalogPage, CnigProduct
 from .cnig_portal import CNIGPortalClient
@@ -86,7 +85,9 @@ class CnigElevationAcquirer:
                 raise JobCancelled("CNIG acquisition was cancelled")
             destination = target / item.filename
             if destination.is_file():
-                validate_tiff_header(destination)
+                from .cnig_batch import validate_native_sheet
+
+                validate_native_sheet(destination, item)
                 paths.append(destination)
                 cached_count += 1
                 if progress_callback is not None:
@@ -111,6 +112,8 @@ class CnigElevationAcquirer:
                 _index: int = index,
                 _filename: str = item.filename,
             ) -> None:
+                if cancellation_requested():
+                    raise JobCancelled("CNIG acquisition was cancelled")
                 if progress_callback is not None:
                     progress_callback(
                         TransferProgress(
