@@ -35,6 +35,41 @@ The catalog records CC BY 4.0 and attribution to the Instituto Geográfico Nacio
 Third-coverage products are not assumed to cover every ROI. PNOA capture date and native
 resolution also vary spatially.
 
+### CNIG elevation downloads
+
+MDT50CM, MDT02, MDT05, MDT25, MDT200, MDS50CM, MDS02 and MDS05 use the official
+batch flow directly from Python. Java, a JDK, OpenWebStart and the official JAR are
+not used or bundled. BlenderTerrain follows the public basket/license/survey flow,
+parses the server-issued JNLP as XML and reads the authorized `generarFichero.do`
+list using that unchanged batch identifier. This is the same resource consumed by
+the official desktop client. URLs are taken from the list, never guessed.
+
+Each missing sheet uses a dedicated anonymous session. The response must match its
+selected catalog identifier and filename (allowing observed case/separator aliases).
+Only emitted `ftpcdd.cnig.es` archive URLs are accepted. This host currently emits
+HTTP URLs; plaintext HTTP is explicitly permitted only for this host and this caller.
+Other providers retain the download utility's HTTPS-only default.
+
+Streaming uses the existing bounded downloader with progress, cancellation, a
+30-second socket timeout and at most three attempts for transient network failures.
+Known authorization failures stop without retrying or switching products. Incomplete
+and invalid files are removed from temporary storage. Complete TIFFs are decoded and
+checked against catalog resolution and native CRS before atomic cache publication;
+completed sheets are reused on retry. Published lengths are checked when provided;
+no unpublished cryptographic checksum is assumed.
+
+These are observed service contracts, **not a documented third-party API or a CNIG
+support commitment**. The official [batch-download manual](https://www.cnig.es/RSSCDD/archivos/CDD_OWS_English.pdf)
+documents the desktop workflow. Contract changes or new interactive authorization
+requirements stop the acquisition; browser tokens and CAPTCHA solutions are never
+fabricated. PNOA retains its existing WMS mechanism.
+
+Known Canary Islands limitations remain separate: tested REGCAN95-named sheets
+declared EPSG:25828 instead of the expected EPSG:4083 and are rejected rather than
+relabelled. The existing PNOA planning path also rejects EPSG:4083 axis handling.
+The Python implementation is portable, but native Linux/macOS runtimes still need
+field validation.
+
 ## France — IGN Géoplateforme
 
 French products are requested from the IGN Géoplateforme raster WMS in Lambert-93 (EPSG:2154).
@@ -89,6 +124,15 @@ Source: [Copernicus DEM on AWS](https://registry.opendata.aws/copernicus-dem/).
 Source: [ESA WorldCover data access](https://esa-worldcover.org/en/data-access).
 
 ## Bathymetry — GEBCO 2026
+
+Acquisition first uses CEDA OPeNDAP. If that service is unavailable, BlenderTerrain
+automatically requests the same GEBCO 2026 elevation and TID cells from the official
+[GEBCO subset application](https://download.gebco.net/), using its public web
+application contract. This contract is not a versioned API. Responses are bounded
+and checked for native grid alignment, dimensions, complete values and TID codes
+before entering the existing cache. No global download or dependency is required.
+Subset preparation has a three-minute timeout and supports job cancellation.
+Failure of both services remains an error; no other annual release is substituted.
 
 GEBCO provides a global 15 arc-second seabed grid: approximately 463 m north–south, while
 east–west spacing decreases with latitude. The compilation mixes measured and interpolated

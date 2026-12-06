@@ -57,6 +57,12 @@ BlenderTerrain requires Blender 4.5 or later.
 4. Allow online access and configure a cache directory in the extension preferences.
 5. Open **3D View > Sidebar > Terrain**.
 
+**Spanish elevation downloads:** all eight IGN/CNIG elevation families use the official
+batch flow directly from Python. Java, a JDK, OpenWebStart and manual JNLP handling are
+not required. PNOA keeps its existing WMS mechanism. See the
+[CNIG downloader limitations](docs/README.md#cnig-elevation-downloads) before relying
+on unattended acquisitions.
+
 To build the ZIP from source:
 
 ```text
