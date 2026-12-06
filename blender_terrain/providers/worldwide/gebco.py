@@ -32,6 +32,7 @@ from ...errors import (
 )
 from ...io.elevation_window import elevation_window_is_valid, write_elevation_window
 from ...models import ProjectedBounds
+from .gebco_download import TID_CODES, download_subset
 
 PRODUCT_ID = "GEBCO_2026"
 PROVIDER_ID = "gebco"
@@ -39,7 +40,6 @@ DAP_BASE = "https://dap.ceda.ac.uk/thredds/dodsC/bodc/gebco/global/gebco_2026"
 MAXIMUM_WINDOW_CELLS = 1_048_576
 MAXIMUM_RESPONSE_BYTES = 24_000_000
 TID_NODATA = 255.0
-TID_CODES = frozenset({0, *range(10, 18), *range(40, 49), *range(70, 73)})
 
 Fetcher = Callable[[str, int], bytes]
 
@@ -150,12 +150,24 @@ class GebcoAcquirer:
             )
         _discard(elevation_path, tid_path)
         arrays: list[tuple[NDArray[np.float32], ProjectedBounds]] = []
-        for index, variable in enumerate(("elevation", "tid")):
-            if cancellation_requested():
-                raise JobCancelled("GEBCO acquisition was cancelled")
-            payload = self._fetcher(urls[variable], MAXIMUM_RESPONSE_BYTES)
-            arrays.append(parse_opendap_ascii(payload, variable, shape))
-            _report(progress_callback, Path(f"{variable}.ascii"), index, False, len(payload))
+        try:
+            for index, variable in enumerate(("elevation", "tid")):
+                if cancellation_requested():
+                    raise JobCancelled("GEBCO acquisition was cancelled")
+                payload = self._fetcher(urls[variable], MAXIMUM_RESPONSE_BYTES)
+                arrays.append(parse_opendap_ascii(payload, variable, shape))
+                _report(progress_callback, Path(f"{variable}.ascii"), index, False, len(payload))
+        except ProviderUnavailableError:
+            # Recover through the same product's official subset application;
+            # never mix grids obtained from separate requests or annual releases.
+            row_start, row_end, column_start, column_end = _source_indices(roi)
+            bounds = ProjectedBounds(
+                column_start / 240 - 180, row_start / 240 - 90,
+                (column_end + 1) / 240 - 180, (row_end + 1) / 240 - 90, 4326,
+            )
+            _report(progress_callback, Path("Preparing GEBCO official subset"), 0, False)
+            elevation, tid = download_subset(bounds, shape, cancellation_requested)
+            arrays = [(elevation, bounds), (tid, bounds)]
         (elevation, bounds), (tid, tid_bounds) = arrays
         if bounds != tid_bounds:
             raise RasterFormatError("GEBCO elevation and TID grids do not align")
@@ -174,14 +186,7 @@ class GebcoAcquirer:
 def gebco_query_urls(roi: BBoxWGS84) -> tuple[dict[str, str], tuple[int, int]]:
     """Build aligned elevation and TID OPeNDAP subset URLs."""
 
-    column_start = max(0, math.floor((roi.west + 180.0) * 240.0))
-    column_end = min(86_399, math.ceil((roi.east + 180.0) * 240.0) - 1)
-    row_start = max(0, math.floor((roi.south + 90.0) * 240.0))
-    row_end = min(43_199, math.ceil((roi.north + 90.0) * 240.0) - 1)
-    if row_end < row_start or column_end < column_start:
-        raise RasterFormatError("GEBCO ROI does not contain a source cell")
-    row_start, row_end = _minimum_pair(row_start, row_end, 43_199)
-    column_start, column_end = _minimum_pair(column_start, column_end, 86_399)
+    row_start, row_end, column_start, column_end = _source_indices(roi)
     section = f"[{row_start}:1:{row_end}][{column_start}:1:{column_end}]"
     return (
         {
@@ -196,6 +201,18 @@ def gebco_query_urls(roi: BBoxWGS84) -> tuple[dict[str, str], tuple[int, int]]:
         },
         (row_end - row_start + 1, column_end - column_start + 1),
     )
+
+
+def _source_indices(roi: BBoxWGS84) -> tuple[int, int, int, int]:
+    column_start = max(0, math.floor((roi.west + 180.0) * 240.0))
+    column_end = min(86_399, math.ceil((roi.east + 180.0) * 240.0) - 1)
+    row_start = max(0, math.floor((roi.south + 90.0) * 240.0))
+    row_end = min(43_199, math.ceil((roi.north + 90.0) * 240.0) - 1)
+    if row_end < row_start or column_end < column_start:
+        raise RasterFormatError("GEBCO ROI does not contain a source cell")
+    row_start, row_end = _minimum_pair(row_start, row_end, 43_199)
+    column_start, column_end = _minimum_pair(column_start, column_end, 86_399)
+    return row_start, row_end, column_start, column_end
 
 
 def _minimum_pair(start: int, end: int, maximum: int) -> tuple[int, int]:
@@ -276,6 +293,7 @@ def _fetch(url: str, maximum_bytes: int) -> bytes:
     if parsed.scheme != "https" or parsed.hostname != "dap.ceda.ac.uk":
         raise ValueError("GEBCO URL must use the configured CEDA HTTPS host")
     request = Request(url, headers={"User-Agent": "BlenderTerrain/0.4"})
+    last_error: Exception | None = None
     for attempt in range(3):
         try:
             with urlopen(request, timeout=30) as response:
@@ -288,11 +306,15 @@ def _fetch(url: str, maximum_bytes: int) -> bytes:
                 raise ProviderUnavailableError(
                     f"GEBCO source returned HTTP {exc.code}"
                 ) from None
-        except (URLError, TimeoutError, ConnectionError, OSError):
-            pass
+            last_error = exc
+        except (URLError, TimeoutError, ConnectionError, OSError) as exc:
+            last_error = exc
         if attempt < 2:
             time.sleep(0.25 * (2**attempt))
-    raise ProviderUnavailableError("GEBCO source failed after 3 attempts")
+    reason = last_error.reason if isinstance(last_error, URLError) else last_error
+    raise ProviderUnavailableError(
+        f"GEBCO source at dap.ceda.ac.uk failed after 3 attempts: {reason}"
+    ) from last_error
 
 
 def _discard(*paths: Path) -> None:

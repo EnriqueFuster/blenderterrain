@@ -22,6 +22,22 @@ from blender_terrain.providers.worldwide.gebco import (
 ROI = BBoxWGS84(-1.0, 50.0, -0.99, 50.01)
 
 
+def test_network_failure_reports_original_cause(monkeypatch):
+    from urllib.error import URLError
+
+    from blender_terrain.errors import ProviderUnavailableError
+    from blender_terrain.providers.worldwide import gebco
+
+    def unavailable(*args, **kwargs):
+        raise URLError(TimeoutError("TLS handshake timed out"))
+
+    monkeypatch.setattr(gebco, "urlopen", unavailable)
+    monkeypatch.setattr(gebco.time, "sleep", lambda seconds: None)
+    url = gebco_query_urls(ROI)[0]['elevation']
+    with pytest.raises(ProviderUnavailableError, match=r'3 attempts.*TLS handshake timed out'):
+        gebco._fetch(url, 1000)
+
+
 def _response(variable: str, values: tuple[tuple[int, ...], ...]) -> bytes:
     rows = len(values)
     columns = len(values[0])
