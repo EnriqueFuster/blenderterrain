@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import textwrap
+from typing import ClassVar
 
 import bpy
 
@@ -10,50 +12,86 @@ from ..catalog.loader import load_bundled_catalog
 from ..providers.registry import (
     supports_imagery_discovery,
 )
+from .properties import has_roi_input
 from .terrain_controls import (
     has_selected_terrain_objects,
-    import_native_subdivision_level,
     request_selected_settings_sync,
 )
 
 
 class BLENDERTERRAIN_PT_main(bpy.types.Panel):
-    """Own the BlenderTerrain sidebar hierarchy."""
+    """Display acquisition as an independent sidebar panel."""
 
     bl_idname = "BLENDERTERRAIN_PT_main"
-    bl_label = "BlenderTerrain"
+    bl_label = "1. Data Acquisition"
     bl_category = "Terrain"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
+    bl_order = 0
+
+    def draw_header(self, context: bpy.types.Context) -> None:
+        properties = context.scene.blender_terrain_roi
+        self.layout.label(
+            icon="WORLD_DATA" if properties.elevation_source == "ONLINE" else "FILE_FOLDER"
+        )
 
     def draw(self, context: bpy.types.Context) -> None:
-        properties = context.scene.blender_terrain_roi
-        sections = (
-            (
-                "show_acquisition_section",
-                "1. Data Acquisition",
-                "WORLD_DATA" if properties.elevation_source == "ONLINE" else "FILE_FOLDER",
-                _draw_data_section,
-            ),
-            (
-                "show_creation_section",
-                "2. Terrain Creation",
-                "MESH_GRID",
-                _draw_creation_section,
-            ),
-            (
-                "show_imported_section",
-                "3. Imported Terrain",
-                "MOD_DISPLACE",
-                _draw_imported_section,
-            ),
-            ("show_cache_section", "4. Cache", "DISK_DRIVE", _draw_cache_section),
-        )
-        for property_name, label, icon, draw_section in sections:
-            header, body = self.layout.panel_prop(properties, property_name)
-            header.label(text=label, icon=icon)
-            if body is not None:
-                draw_section(body, context)
+        _draw_data_section(self.layout, context)
+
+
+class BLENDERTERRAIN_PT_creation(bpy.types.Panel):
+    """Display terrain creation as an independent sidebar panel."""
+
+    bl_idname = "BLENDERTERRAIN_PT_creation"
+    bl_label = "2. Terrain Creation"
+    bl_category = "Terrain"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_order = 1
+    bl_options: ClassVar[set[str]] = {"DEFAULT_CLOSED"}
+
+    def draw_header(self, context: bpy.types.Context) -> None:
+        self.layout.label(icon="MESH_GRID")
+
+    def draw(self, context: bpy.types.Context) -> None:
+        _draw_creation_section(self.layout, context)
+
+
+class BLENDERTERRAIN_PT_imported(bpy.types.Panel):
+    """Display imported terrain controls as an independent sidebar panel."""
+
+    bl_idname = "BLENDERTERRAIN_PT_imported"
+    bl_label = "3. Imported Terrain"
+    bl_category = "Terrain"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_order = 2
+    bl_options: ClassVar[set[str]] = {"DEFAULT_CLOSED"}
+
+    def draw_header(self, context: bpy.types.Context) -> None:
+        self.layout.label(icon="MOD_DISPLACE")
+
+    def draw(self, context: bpy.types.Context) -> None:
+        _draw_imported_section(self.layout, context)
+
+
+class BLENDERTERRAIN_PT_cache(bpy.types.Panel):
+    """Display cache controls as an independent sidebar panel."""
+
+    bl_idname = "BLENDERTERRAIN_PT_cache"
+    bl_label = "4. Cache"
+    bl_category = "Terrain"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_order = 3
+    bl_options: ClassVar[set[str]] = {"DEFAULT_CLOSED"}
+
+    def draw_header(self, context: bpy.types.Context) -> None:
+        self.layout.label(icon="DISK_DRIVE")
+
+    def draw(self, context: bpy.types.Context) -> None:
+        _draw_cache_section(self.layout, context)
+
 
 
 def _draw_area_settings(layout: bpy.types.UILayout, context: bpy.types.Context) -> None:
@@ -61,6 +99,9 @@ def _draw_area_settings(layout: bpy.types.UILayout, context: bpy.types.Context) 
     inputs = layout.column()
     inputs.enabled = not properties.job_active
     inputs.prop(properties, "roi_input_mode")
+    if properties.roi_input_mode == "NONE":
+        inputs.label(text="Define an area of interest to begin", icon="INFO")
+        return
     if properties.roi_input_mode == "CENTER_SIZE":
         row = inputs.row(align=True)
         row.prop(properties, "center_longitude")
@@ -274,7 +315,7 @@ def _draw_terrain_layout(layout: bpy.types.UILayout, properties: object) -> None
 
 def _draw_acquisition_controls(layout: bpy.types.UILayout, properties: object) -> None:
     controls = layout.column()
-    controls.enabled = not properties.job_active
+    controls.enabled = not properties.job_active and has_roi_input(properties)
     discover = controls.row()
     discover.enabled = bpy.app.online_access or properties.elevation_source == "LOCAL"
     discover.operator(
@@ -284,7 +325,7 @@ def _draw_acquisition_controls(layout: bpy.types.UILayout, properties: object) -
             if properties.elevation_source == "LOCAL"
             else "Refresh Availability"
         ),
-        icon="VIEWZOOM",
+        icon="FILE_REFRESH",
     )
     prepare = controls.row()
     prepare.enabled = properties.discovery_ready and (
@@ -314,6 +355,15 @@ def _draw_job_activity(layout: bpy.types.UILayout, properties: object) -> None:
         )
     else:
         activity.label(text="No task has been started")
+    failed = properties.job_state in {
+        "NETWORK_ERROR", "INVALID_DATA", "PROVIDER_CHANGED", "NO_COVERAGE"
+    }
+    if failed and properties.job_message:
+        error = activity.box()
+        error.alert = True
+        error.label(text=_job_state_label(properties.job_state), icon="ERROR")
+        for line in textwrap.wrap(properties.job_message, width=65):
+            error.label(text=line)
     for message, progress in _job_history(properties.job_event_history)[-5:]:
         row = activity.row()
         row.scale_y = 0.8
@@ -387,9 +437,8 @@ def _draw_imported_section(layout: bpy.types.UILayout, context: bpy.types.Contex
     editable = controls.column()
     editable.enabled = properties.active_import_representation == "DISPLACEMENT"
     editable.row().prop(properties, "import_settings_tab", expand=True)
-    native_level = import_native_subdivision_level(properties.active_import_id)
-    viewport_label = f"Viewport Subdivision (Source Grid >= {native_level})"
-    render_label = f"Render Subdivision (Source Grid >= {native_level})"
+    viewport_label = "Viewport Subdivision"
+    render_label = "Render Subdivision"
     if properties.import_settings_tab == "WHOLE":
         editable.prop(properties, "terrain_vertical_scale")
         editable.prop(properties, "terrain_strength_multiplier")

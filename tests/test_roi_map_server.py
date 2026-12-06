@@ -11,6 +11,21 @@ from blender_terrain.core.roi import BBoxWGS84
 from blender_terrain.io.roi_map_server import ROIMapSession
 
 
+def test_map_opens_without_a_preselected_area() -> None:
+    session = ROIMapSession("RECTANGLE")
+    url = session.start()
+    parsed = urlparse(url)
+    token = parse_qs(parsed.query)["token"][0]
+    try:
+        with urlopen(f"http://{parsed.netloc}/config?token={token}", timeout=2) as response:
+            config = json.load(response)
+        assert config["bounds"] is None
+        assert session.result is None
+        assert not session.finished.is_set()
+    finally:
+        session.close()
+
+
 def test_map_server_returns_config_and_accepts_one_polygon() -> None:
     session = ROIMapSession("POLYGON", BBoxWGS84(-4, 40, -3, 41))
     url = session.start()

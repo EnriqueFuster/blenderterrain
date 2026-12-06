@@ -165,7 +165,11 @@ class BLENDERTERRAIN_OT_open_roi_map(bpy.types.Operator):
             return {"CANCELLED"}
         shutdown_map_selector()
         try:
-            bounds = BBoxWGS84(properties.west, properties.south, properties.east, properties.north)
+            bounds = None
+            if properties.west < properties.east and properties.south < properties.north:
+                bounds = BBoxWGS84(
+                    properties.west, properties.south, properties.east, properties.north
+                )
             _active_map_session = ROIMapSession(mode, bounds)
             url = _active_map_session.start()
             if bpy.ops.wm.url_open(url=url) != {"FINISHED"}:
@@ -582,6 +586,8 @@ class BLENDERTERRAIN_OT_paste_bbox(bpy.types.Operator):
 
 
 def _bounds_from_properties(properties: object, *, store_derived: bool = False) -> BBoxWGS84:
+    if properties.roi_input_mode == "NONE":
+        raise UserInputError("Define an area of interest first")
     if properties.roi_input_mode == "FILE":
         path = Path(bpy.path.abspath(properties.roi_file_path))
         layer_name = (

@@ -162,11 +162,17 @@ fetch(`/config?token=${encodeURIComponent(token)}`).then(response => response.js
   };
   updateAttribution();
   const bounds = config.bounds;
-  state.centerX = lonToWorld((bounds.west + bounds.east) / 2);
-  state.centerY = latToWorld((bounds.south + bounds.north) / 2);
-  const span = Math.max(bounds.east - bounds.west, bounds.north - bounds.south);
-  state.zoom = Math.max(3, Math.min(state.activeLayer.max_zoom,
-    Math.floor(Math.log2(300 / Math.max(span, 0.001)))));
+  if (bounds) {
+    state.centerX = lonToWorld((bounds.west + bounds.east) / 2);
+    state.centerY = latToWorld((bounds.south + bounds.north) / 2);
+    const span = Math.max(bounds.east - bounds.west, bounds.north - bounds.south);
+    state.zoom = Math.max(3, Math.min(state.activeLayer.max_zoom,
+      Math.floor(Math.log2(300 / Math.max(span, 0.001)))));
+  } else {
+    state.centerX = 0.5;
+    state.centerY = 0.5;
+    state.zoom = 2;
+  }
   document.getElementById("help").textContent = state.mode === "RECTANGLE"
     ? "Drag to draw a rectangle. Hold Shift and drag to pan; use the wheel to zoom."
     : "Click to add polygon vertices. Use Undo for the last point; hold Shift and drag to pan.";

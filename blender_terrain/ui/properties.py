@@ -124,13 +124,35 @@ def _import_settings_tab_changed(properties: object, context: bpy.types.Context)
     sync_selected_settings(context, properties, force=True)
 
 
+def has_roi_input(properties: object) -> bool:
+    """Avoid background checks until the user supplies an area or local rasters."""
+    if properties.elevation_source == "LOCAL":
+        return bool(properties.local_elevation_path.strip())
+    mode = properties.roi_input_mode
+    if mode == "NONE":
+        return False
+    if mode == "FILE":
+        return bool(properties.roi_file_path.strip())
+    if mode in {"MAP_RECTANGLE", "MAP_POLYGON"}:
+        return bool(properties.roi_geometry_json)
+    if mode == "CENTER_SIZE":
+        return (
+            properties.is_property_set("center_longitude")
+            and properties.is_property_set("center_latitude")
+        )
+    return properties.west < properties.east and properties.south < properties.north
+
+
 def _invalidate_validation(properties: object, context: bpy.types.Context) -> None:
     """Mark estimates stale while preserving the current ROI definition."""
 
     if properties.internal_update:
         return
     properties.is_valid = False
-    properties.validation_message = "Checking area and selected sources…"
+    properties.validation_message = (
+        "Checking area and selected sources…" if has_roi_input(properties)
+        else "Define an area of interest to begin"
+    )
     from .job_controller import schedule_source_check
 
     schedule_source_check(context)
@@ -317,13 +339,14 @@ class BLENDERTERRAIN_ROIProperties(bpy.types.PropertyGroup):
             ("FILE", "Polygon File", "Load Polygon or MultiPolygon geometry from a GIS file"),
             ("MAP_RECTANGLE", "Draw Rectangle on Map", "Draw a rectangle in the browser map"),
             ("MAP_POLYGON", "Draw Polygon on Map", "Draw a polygon in the browser map"),
+            ("NONE", "Select an Area…", "Choose how to define your area of interest"),
         ),
-        default="BOUNDING_BOX",
+        default="NONE",
         update=_roi_definition_changed,
     )
     west: FloatProperty(
         name="West",
-        default=-0.39,
+        default=0.0,
         min=-180.0,
         max=180.0,
         precision=6,
@@ -331,7 +354,7 @@ class BLENDERTERRAIN_ROIProperties(bpy.types.PropertyGroup):
     )
     south: FloatProperty(
         name="South",
-        default=39.46,
+        default=0.0,
         min=-90.0,
         max=90.0,
         precision=6,
@@ -339,7 +362,7 @@ class BLENDERTERRAIN_ROIProperties(bpy.types.PropertyGroup):
     )
     east: FloatProperty(
         name="East",
-        default=-0.37,
+        default=0.0,
         min=-180.0,
         max=180.0,
         precision=6,
@@ -347,7 +370,7 @@ class BLENDERTERRAIN_ROIProperties(bpy.types.PropertyGroup):
     )
     north: FloatProperty(
         name="North",
-        default=39.48,
+        default=0.0,
         min=-90.0,
         max=90.0,
         precision=6,
@@ -355,7 +378,7 @@ class BLENDERTERRAIN_ROIProperties(bpy.types.PropertyGroup):
     )
     center_longitude: FloatProperty(
         name="Longitude",
-        default=-0.38,
+        default=0.0,
         min=-180.0,
         max=180.0,
         precision=6,
@@ -363,7 +386,7 @@ class BLENDERTERRAIN_ROIProperties(bpy.types.PropertyGroup):
     )
     center_latitude: FloatProperty(
         name="Latitude",
-        default=39.47,
+        default=0.0,
         min=-90.0,
         max=90.0,
         precision=6,
@@ -531,7 +554,9 @@ class BLENDERTERRAIN_ROIProperties(bpy.types.PropertyGroup):
     is_valid: BoolProperty(default=False, options={"HIDDEN"})
     show_elevation_settings: BoolProperty(default=False, options={"HIDDEN"})
     show_imagery_settings: BoolProperty(default=False, options={"HIDDEN"})
-    validation_message: StringProperty(default="ROI has not been validated", options={"HIDDEN"})
+    validation_message: StringProperty(
+        default="Define an area of interest to begin", options={"HIDDEN"}
+    )
     crs_summary: StringProperty(default="", options={"HIDDEN"})
     area_square_metres: FloatProperty(default=0.0, options={"HIDDEN"})
     sample_count: IntProperty(default=0, min=0, options={"HIDDEN"})

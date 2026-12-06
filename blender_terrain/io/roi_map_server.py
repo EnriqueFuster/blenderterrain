@@ -45,7 +45,7 @@ class ROIMapSession:
     """One authenticated, single-use browser selection session."""
 
     mode: str
-    initial_bounds: BBoxWGS84
+    initial_bounds: BBoxWGS84 | None = None
     token: str = field(default_factory=lambda: secrets.token_urlsafe(32))
     result: RegionOfInterest | None = None
     error: str = ""
@@ -103,7 +103,7 @@ def _handler_for(session: ROIMapSession) -> type[BaseHTTPRequestHandler]:
                 self._send_json(
                     {
                         "mode": session.mode,
-                        "bounds": {
+                        "bounds": None if session.initial_bounds is None else {
                             "west": session.initial_bounds.west,
                             "south": session.initial_bounds.south,
                             "east": session.initial_bounds.east,

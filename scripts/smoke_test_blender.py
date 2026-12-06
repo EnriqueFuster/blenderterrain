@@ -34,6 +34,11 @@ def main() -> None:
         assert classes[0].bl_idname == repository.name
         panel_ids = {getattr(class_type, "bl_idname", "") for class_type in classes}
         assert "BLENDERTERRAIN_PT_main" in panel_ids
+        panels = [class_type for class_type in classes if issubclass(class_type, bpy.types.Panel)]
+        assert [panel.bl_label for panel in panels] == [
+            "1. Data Acquisition", "2. Terrain Creation", "3. Imported Terrain", "4. Cache"
+        ]
+        assert all(not getattr(panel, "bl_parent_id", "") for panel in panels)
         assert "BLENDERTERRAIN_PT_source" not in panel_ids
         assert "BLENDERTERRAIN_PT_data" not in panel_ids
         assert "BLENDERTERRAIN_PT_area" not in panel_ids
@@ -43,6 +48,20 @@ def main() -> None:
         if _cycle == 0:
             assert properties.elevation_resolution == 'NATIVE'
             assert properties.imagery_gsd == 'NATIVE'
+            assert properties.roi_input_mode == "NONE"
+            assert (
+                properties.west, properties.south, properties.east, properties.north
+            ) == (0, 0, 0, 0)
+            assert not extension.blender_terrain.ui.properties.has_roi_input(properties)
+            properties.elevation_resolution = "AUTO"
+            assert not properties.is_valid and not properties.discovery_ready
+            assert not bpy.app.timers.is_registered(job_controller._automatic_source_check)
+        # Existing planning checks use an explicitly supplied Valencia area.
+        properties.internal_update = True
+        properties.roi_input_mode = "BOUNDING_BOX"
+        properties.west, properties.south = -0.39, 39.46
+        properties.east, properties.north = -0.37, 39.48
+        properties.internal_update = False
         # Broad regional smoke cases use Auto; Native is exercised on a small Swiss ROI.
         properties.elevation_resolution = 'AUTO'
         properties.imagery_gsd = 'AUTO'

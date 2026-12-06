@@ -47,7 +47,7 @@ from ..providers.registry import (
     supports_catalog_availability,
     supports_imagery_discovery,
 )
-from .properties import requested_elevation_resolution
+from .properties import has_roi_input, requested_elevation_resolution
 
 _POLL_INTERVAL_SECONDS = 0.25
 _TERMINAL_STATES = {
@@ -137,7 +137,7 @@ def schedule_source_check(context: bpy.types.Context) -> None:
     """Debounce edits and run validation on Blender's main thread."""
 
     global _automatic_check_due, _automatic_check_scene
-    if context.scene is None:
+    if context.scene is None or not has_roi_input(context.scene.blender_terrain_roi):
         return
     _automatic_check_scene = context.scene.name
     _automatic_check_due = time.monotonic() + 0.8
@@ -152,6 +152,8 @@ def _automatic_source_check() -> float | None:
     if bpy.context.scene is None or bpy.context.scene.name != _automatic_check_scene:
         return None
     properties = bpy.context.scene.blender_terrain_roi
+    if not has_roi_input(properties):
+        return None
     if properties.job_active:
         return 0.5
     try:
