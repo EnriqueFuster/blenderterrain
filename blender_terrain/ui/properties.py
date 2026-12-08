@@ -9,7 +9,7 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
 
 from ..catalog.loader import load_bundled_catalog
-from ..catalog.models import DatasetKind, ProductRecord
+from ..catalog.models import DatasetKind, ProductRecord, SemanticConfidence
 from ..errors import BlenderTerrainError
 
 _IMPORT_ITEMS_CACHE: list[tuple[str, str, str]] = []
@@ -17,6 +17,165 @@ _GPKG_LAYER_ITEMS_CACHE: list[tuple[str, str, str]] = []
 _PRODUCT_ITEMS_CACHE: list[tuple[str, str, str, int, int]] = []
 _IMAGERY_ITEMS_CACHE: list[tuple[str, str, str, int, int]] = []
 _BATHYMETRY_ITEMS_CACHE: list[tuple[str, str, str, int, int]] = []
+_ELEVATION_CHOICE_CACHE: list[tuple[str, str, str, int, int]] = []
+_IMAGERY_CHOICE_CACHE: list[tuple[str, str, str, int, int]] = []
+_CHOOSE_SOURCE = ("__CHOOSE_SOURCE__", "Choose a source", "", 0, 20_000)
+_SOURCE_ENUM_TEXT: dict[str, str] = {}
+
+
+def _retain_enum_text(items: list[tuple[str, str, str, int, int]]) -> list:
+    # Blender retains raw string pointers from dynamic enum callbacks, including
+    # across nested getter calls. Keep the bounded catalog labels alive even when
+    # rebuilding a list for a different selection or scene.
+    for index, (identifier, label, description, icon, number) in enumerate(items):
+        items[index] = (
+            _SOURCE_ENUM_TEXT.setdefault(identifier, identifier),
+            _SOURCE_ENUM_TEXT.setdefault(label, label),
+            _SOURCE_ENUM_TEXT.setdefault(description, description), icon, number,
+        )
+    return items
+
+
+def _source_is_visible(properties: object, product: ProductRecord, invalid_id: str) -> bool:
+    if product.jurisdiction == "global":
+        return True
+    return (
+        product.id != invalid_id
+        and bool(properties.roi_geometry_json)
+        and properties.candidate_roi_geometry_json == properties.roi_geometry_json
+    )
+
+
+def _imagery_kind(product_id: str) -> str:
+    if product_id == "NONE":
+        return "NONE"
+    product = load_bundled_catalog().product(product_id)
+    return (
+        "AERIAL" if product.capabilities.semantics is SemanticConfidence.ORTHOPHOTO else "SATELLITE"
+    )
+
+
+def _elevation_choices(properties: object, context: bpy.types.Context) -> list:
+    catalog = load_bundled_catalog()
+    _ELEVATION_CHOICE_CACHE[:] = [
+        item for item in _product_items(properties, context)
+        if catalog.product(item[0]).capabilities.kind.value.upper() == properties.elevation_kind
+        and _source_is_visible(properties, catalog.product(item[0]), properties.invalid_product_id)
+    ]
+    try:
+        order = json.loads(properties.available_product_ids_json)
+    except (ValueError, TypeError):
+        order = []
+    priority = {product_id: index for index, product_id in enumerate(order)}
+    _ELEVATION_CHOICE_CACHE.sort(key=lambda item: priority.get(item[0], len(priority)))
+    if not any(item[0] == properties.product for item in _ELEVATION_CHOICE_CACHE):
+        _ELEVATION_CHOICE_CACHE.append(_CHOOSE_SOURCE)
+    return _retain_enum_text(_ELEVATION_CHOICE_CACHE)
+
+
+def _imagery_choices(properties: object, context: bpy.types.Context) -> list:
+    items = _imagery_product_items(properties, context)
+    catalog = load_bundled_catalog()
+    _IMAGERY_CHOICE_CACHE[:] = []
+    for item in items:
+        if item[0] == "NONE":
+            if properties.imagery_product == "NONE":
+                _IMAGERY_CHOICE_CACHE.append(("NONE", "Choose a source", item[2], 0, item[4]))
+        elif not _source_is_visible(
+            properties, catalog.product(item[0]), properties.invalid_imagery_product_id
+        ):
+            continue
+        elif _imagery_kind(item[0]) == properties.imagery_kind:
+            _IMAGERY_CHOICE_CACHE.append(item)
+        elif (
+            properties.imagery_kind == "AERIAL"
+            and catalog.product(item[0]).jurisdiction == "global"
+        ):
+            _IMAGERY_CHOICE_CACHE.append((
+                item[0], f"Global alternative · Satellite: {item[1]}", item[2], 0, item[4]
+            ))
+    if not any(item[0] == properties.imagery_product for item in _IMAGERY_CHOICE_CACHE):
+        _IMAGERY_CHOICE_CACHE.append(_CHOOSE_SOURCE)
+    return _retain_enum_text(_IMAGERY_CHOICE_CACHE)
+
+
+def _elevation_choice_get(properties: object) -> int:
+    return next(
+        (item[4] for item in _elevation_choices(properties, None)
+         if item[0] == properties.product), _CHOOSE_SOURCE[4]
+    )
+
+
+def _elevation_choice_set(properties: object, value: int) -> None:
+    if value == _CHOOSE_SOURCE[4]:
+        return
+    product_id = next(
+        (item[0] for item in _elevation_choices(properties, None) if item[4] == value), None
+    )
+    if product_id is not None:
+        properties.product = product_id
+
+
+def _imagery_choice_get(properties: object) -> int:
+    return next(
+        (item[4] for item in _imagery_choices(properties, None)
+         if item[0] == properties.imagery_product), _CHOOSE_SOURCE[4]
+    )
+
+
+def _imagery_choice_set(properties: object, value: int) -> None:
+    if value == _CHOOSE_SOURCE[4]:
+        return
+    product_id = next(
+        (item[0] for item in _imagery_choices(properties, None) if item[4] == value), None
+    )
+    if product_id is not None:
+        properties.imagery_product = product_id
+
+
+def _elevation_kind_changed(properties: object, context: bpy.types.Context) -> None:
+    if properties.internal_update:
+        return
+    choices = [item for item in _elevation_choices(properties, context)
+               if item[0] != _CHOOSE_SOURCE[0]]
+    if choices:
+        properties.product = choices[0][0]
+        properties.product_is_manual = False
+    _invalidate_validation(properties, context)
+
+
+def _imagery_kind_changed(properties: object, context: bpy.types.Context) -> None:
+    if properties.internal_update:
+        return
+    choices = [item for item in _imagery_choices(properties, context)
+               if item[0] not in {"NONE", _CHOOSE_SOURCE[0]}
+               and _imagery_kind(item[0]) == properties.imagery_kind]
+    properties.internal_update = True
+    try:
+        properties.imagery_product = choices[0][0] if choices else "NONE"
+        properties.imagery_is_manual = properties.imagery_kind == "NONE"
+    finally:
+        properties.internal_update = False
+    _invalidate_validation(properties, context)
+
+
+def _coverage_label(properties: object, product_id: str, label: str, invalid: str) -> str:
+    assessment = None
+    try:
+        cached = json.loads(properties.candidate_coverage_json)
+        assessment = cached.get(product_id) if isinstance(cached, dict) else None
+        state = assessment.get("coverage") if isinstance(assessment, dict) else assessment
+    except (ValueError, TypeError):
+        state = None
+    if product_id == invalid and state != "unavailable":
+        return f"{label} · not eligible for this ROI"
+    suffix = {"complete": "Complete coverage", "partial": "Partial coverage",
+              "unavailable": "No coverage"}.get(state)
+    if isinstance(assessment, dict):
+        fraction = assessment.get("fraction")
+        if state == "partial" and isinstance(fraction, (int, float)):
+            suffix = f"Partial coverage (~{fraction:.0%})"
+    return label if suffix is None else f"{label} · {suffix}"
 
 
 def _product_items(
@@ -35,19 +194,24 @@ def _product_items(
             and item.capabilities.kind in {DatasetKind.DTM, DatasetKind.DSM}
         )
         if product.selectable
-        and (not available or product.id in available)
+        and (
+            not available or product.id in available or product.id == properties.invalid_product_id
+            or product.jurisdiction == "global"
+        )
     )
     _PRODUCT_ITEMS_CACHE[:] = [
         (
             product.id,
-            f"{product.capabilities.kind.value.upper()} ({product.name})",
+            _coverage_label(properties, product.id,
+                            f"{product.capabilities.kind.value.upper()} ({product.name})",
+                            properties.invalid_product_id),
             _product_description(product),
             0,
             index,
         )
         for index, product in products
     ]
-    return _PRODUCT_ITEMS_CACHE
+    return _retain_enum_text(_PRODUCT_ITEMS_CACHE)
 
 
 def _imagery_product_items(
@@ -58,7 +222,9 @@ def _imagery_product_items(
     except (json.JSONDecodeError, TypeError):
         available = set()
     items = tuple(
-        (product.id, product.name, _product_description(product), 0, index)
+        (product.id, _coverage_label(properties, product.id, product.name,
+                                    properties.invalid_imagery_product_id),
+         _product_description(product), 0, index)
         for index, product in enumerate(
             product
             for product in load_bundled_catalog().products
@@ -66,11 +232,14 @@ def _imagery_product_items(
             and product.capabilities.kind is DatasetKind.IMAGERY
         )
     )
-    _IMAGERY_ITEMS_CACHE[:] = [item for item in items if not available or item[0] in available]
+    _IMAGERY_ITEMS_CACHE[:] = [item for item in items if (
+        not available or item[0] in available or item[0] == properties.invalid_imagery_product_id
+        or load_bundled_catalog().product(item[0]).jurisdiction == "global"
+    )]
     _IMAGERY_ITEMS_CACHE.append(
         ("NONE", "No Imagery", "Create terrain without imagery", 0, 10_000)
     )
-    return _IMAGERY_ITEMS_CACHE
+    return _retain_enum_text(_IMAGERY_ITEMS_CACHE)
 
 
 def _bathymetry_product_items(
@@ -166,6 +335,9 @@ def _invalidate_validation(properties: object, context: bpy.types.Context) -> No
         properties.job_message = ""
         properties.job_progress = 0.0
     properties.is_valid = False
+    properties.output_plan_ready = False
+    properties.output_budget_message = ""
+    properties.suggested_elevation_resolution = 0.0
     properties.validation_message = (
         "Checking area and selected sources…" if has_roi_input(properties)
         else "Define an area of interest to begin"
@@ -188,6 +360,9 @@ def _invalidate_validation(properties: object, context: bpy.types.Context) -> No
     properties.local_native_resolution = 0.0
     properties.local_imagery_summary = ""
     properties.selected_imagery_gsd = 0.0
+    properties.imagery_pixel_width = 0
+    properties.imagery_pixel_height = 0
+    properties.imagery_tile_count = 0
     properties.unavailable_imagery_json = "[]"
 
 
@@ -213,6 +388,16 @@ def requested_elevation_resolution(properties: object) -> float | None:
 def _product_changed(properties: object, context: bpy.types.Context) -> None:
     """Reset incompatible output options when the native product changes."""
 
+    if not properties.internal_update:
+        properties.product_is_manual = True
+        properties.invalid_product_id = ""
+        properties.internal_update = True
+        try:
+            properties.elevation_kind = load_bundled_catalog().product(
+                properties.product
+            ).capabilities.kind.value.upper()
+        finally:
+            properties.internal_update = False
     try:
         native_resolution = load_bundled_catalog().product(
             properties.product
@@ -224,6 +409,18 @@ def _product_changed(properties: object, context: bpy.types.Context) -> None:
         and float(properties.elevation_resolution) < native_resolution
     ):
         properties.elevation_resolution = "AUTO"
+    _invalidate_validation(properties, context)
+
+
+def _imagery_product_changed(properties: object, context: bpy.types.Context) -> None:
+    if not properties.internal_update:
+        properties.imagery_is_manual = True
+        properties.invalid_imagery_product_id = ""
+        properties.internal_update = True
+        try:
+            properties.imagery_kind = _imagery_kind(properties.imagery_product)
+        finally:
+            properties.internal_update = False
     _invalidate_validation(properties, context)
 
 
@@ -286,21 +483,25 @@ def _gpkg_layer_items(properties: object, context: bpy.types.Context) -> list[tu
 class BLENDERTERRAIN_ROIProperties(bpy.types.PropertyGroup):
     """Store manual WGS84 bounds and their latest validation result."""
 
-    cache_cleanup_selection: EnumProperty(
-        name="Remove",
-        items=(
-            ("PARTIALS", "Incomplete Files", "Remove interrupted .part files only"),
-            ("PROCESSED", "Processed Terrain", "Remove generated elevation arrays"),
-            ("JOBS", "Job History", "Remove persisted jobs, events, and worker logs"),
-            ("IMAGERY", "Imagery", "Remove cached image tiles"),
-            ("ELEVATION", "Elevation Sources", "Remove downloaded elevation rasters"),
-            ("ALL", "All Cache Data", "Remove every BlenderTerrain cache category"),
-        ),
-        default="PARTIALS",
+    # Presentation enums delegate to the existing persisted product IDs. Old scenes,
+    # scripts and jobs keep using their original product properties unchanged.
+    elevation_kind: EnumProperty(
+        name="Type", items=(("DTM", "Bare Earth · DTM", ""),
+                            ("DSM", "Surface · DSM", "")),
+        default="DTM", update=_elevation_kind_changed,
     )
-    cache_inventory_json: StringProperty(default="[]", options={"HIDDEN"})
-    cache_inventory_summary: StringProperty(
-        default="Cache has not been inspected", options={"HIDDEN"}
+    elevation_choice: EnumProperty(
+        name="Source / Product", items=_elevation_choices,
+        get=_elevation_choice_get, set=_elevation_choice_set,
+    )
+    imagery_kind: EnumProperty(
+        name="Type", items=(("AERIAL", "Aerial Orthophoto", ""),
+                            ("SATELLITE", "Satellite", ""), ("NONE", "No Imagery", "")),
+        default="AERIAL", update=_imagery_kind_changed,
+    )
+    imagery_choice: EnumProperty(
+        name="Source / Product", items=_imagery_choices,
+        get=_imagery_choice_get, set=_imagery_choice_set,
     )
 
     elevation_source: EnumProperty(
@@ -442,6 +643,14 @@ class BLENDERTERRAIN_ROIProperties(bpy.types.PropertyGroup):
     roi_geometry_json: StringProperty(default="", options={"HIDDEN"})
     internal_update: BoolProperty(default=False, options={"HIDDEN"})
     available_product_ids_json: StringProperty(default="[]", options={"HIDDEN"})
+    products_initialized: BoolProperty(default=False, options={"HIDDEN"})
+    product_is_manual: BoolProperty(default=False, options={"HIDDEN"})
+    imagery_is_manual: BoolProperty(default=False, options={"HIDDEN"})
+    invalid_product_id: StringProperty(default="", options={"HIDDEN"})
+    invalid_imagery_product_id: StringProperty(default="", options={"HIDDEN"})
+    candidate_coverage_json: StringProperty(default="{}", options={"HIDDEN"})
+    candidate_diagnostics_json: StringProperty(default="{}", options={"HIDDEN"})
+    candidate_roi_geometry_json: StringProperty(default="", options={"HIDDEN"})
     available_imagery_product_ids_json: StringProperty(default="[]", options={"HIDDEN"})
     unavailable_imagery_json: StringProperty(default="[]", options={"HIDDEN"})
     product: EnumProperty(
@@ -524,7 +733,7 @@ class BLENDERTERRAIN_ROIProperties(bpy.types.PropertyGroup):
         description="Choose an imagery product covering the ROI or disable imagery",
         items=_imagery_product_items,
         default=0,
-        update=_invalidate_validation,
+        update=_imagery_product_changed,
     )
     imagery_start_date: StringProperty(
         name="Start Date",
@@ -575,8 +784,12 @@ class BLENDERTERRAIN_ROIProperties(bpy.types.PropertyGroup):
     )
 
     is_valid: BoolProperty(default=False, options={"HIDDEN"})
+    output_plan_ready: BoolProperty(default=False, options={"HIDDEN"})
+    output_budget_message: StringProperty(default="", options={"HIDDEN"})
+    suggested_elevation_resolution: FloatProperty(default=0.0, options={"HIDDEN"})
     show_elevation_settings: BoolProperty(default=False, options={"HIDDEN"})
     show_imagery_settings: BoolProperty(default=False, options={"HIDDEN"})
+    show_selected_data: BoolProperty(name="Selected Data", default=False)
     validation_message: StringProperty(
         default="Define an area of interest to begin", options={"HIDDEN"}
     )
@@ -586,6 +799,9 @@ class BLENDERTERRAIN_ROIProperties(bpy.types.PropertyGroup):
     selected_resolution: FloatProperty(default=0.0, options={"HIDDEN"})
     selected_imagery_gsd: FloatProperty(default=0.0, options={"HIDDEN"})
     imagery_summary: StringProperty(default="", options={"HIDDEN"})
+    imagery_pixel_width: IntProperty(default=0, min=0, options={"HIDDEN"})
+    imagery_pixel_height: IntProperty(default=0, min=0, options={"HIDDEN"})
+    imagery_tile_count: IntProperty(default=0, min=0, options={"HIDDEN"})
     local_elevation_summary: StringProperty(default="", options={"HIDDEN"})
     local_native_resolution: FloatProperty(default=0.0, min=0.0, options={"HIDDEN"})
     local_imagery_summary: StringProperty(default="", options={"HIDDEN"})

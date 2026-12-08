@@ -6,6 +6,7 @@ import math
 
 import bmesh
 import bpy
+import numpy as np
 
 from ..errors import UserInputError
 from .terrain_builder import collection_for_import
@@ -38,6 +39,7 @@ def bake_and_merge_terrain(
     baked_collection = bpy.data.collections.new(f"BlenderTerrain_{short_id}_Baked")
     context.scene.collection.children.link(baked_collection)
     copies: list[bpy.types.Object] = []
+    material_copies: dict[int, bpy.types.Material] = {}
     try:
         for source in sources:
             evaluated = source.evaluated_get(depsgraph)
@@ -50,6 +52,7 @@ def bake_and_merge_terrain(
             copy.matrix_world = source.matrix_world.copy()
             baked_collection.objects.link(copy)
             copies.append(copy)
+            _preserve_imagery_coordinates(source, mesh, material_copies)
 
         for selected in context.selected_objects:
             selected.select_set(False)
@@ -88,7 +91,61 @@ def bake_and_merge_terrain(
             if mesh is not None and mesh.users == 0:
                 bpy.data.meshes.remove(mesh)
         bpy.data.collections.remove(baked_collection)
+        for material in material_copies.values():
+            if material.users == 0:
+                bpy.data.materials.remove(material)
         raise
+
+
+def _preserve_imagery_coordinates(
+    source: bpy.types.Object,
+    mesh: bpy.types.Mesh,
+    material_copies: dict[int, bpy.types.Material],
+) -> None:
+    """Freeze terrain Generated XY coordinates before the joined bounds change.
+
+    TerrainUV samples heightmap pixel centres and cannot be reused for imagery.
+    Each face corner keeps its own imagery UV, including at welded tile seams.
+    """
+    materials = [
+        (index, material)
+        for index, material in enumerate(mesh.materials)
+        if material is not None and material.use_nodes
+        and material.get("blender_terrain_import_id") == source.get("blender_terrain_import_id")
+        and any(
+            node.type == "TEX_COORD" and node.outputs["Generated"].is_linked
+            for node in material.node_tree.nodes
+        )
+    ]
+    if not materials:
+        return
+    corners = np.asarray(source.bound_box, dtype=np.float32)[:, :2]
+    minimum = corners.min(axis=0)
+    extent = corners.max(axis=0) - minimum
+    if np.any(extent <= 0):
+        raise UserInputError("Terrain imagery requires nonempty horizontal bounds")
+    coordinates = np.empty((len(mesh.vertices), 3), dtype=np.float32)
+    mesh.vertices.foreach_get("co", coordinates.ravel())
+    loop_vertices = np.empty(len(mesh.loops), dtype=np.int32)
+    mesh.loops.foreach_get("vertex_index", loop_vertices)
+    uv = ((coordinates[:, :2] - minimum) / extent)[loop_vertices]
+    active_index = mesh.uv_layers.active_index
+    layer = mesh.uv_layers.get("TerrainBakeUV") or mesh.uv_layers.new(name="TerrainBakeUV")
+    layer.uv.foreach_set("vector", uv.ravel())
+    mesh.uv_layers.active_index = active_index
+    for index, material in materials:
+        identity = material.as_pointer()
+        if identity not in material_copies:
+            fixed = material.copy()
+            material_copies[identity] = fixed
+            fixed.name = f"{material.name}_Baked"
+            tree = fixed.node_tree
+            coordinates_node = tree.nodes.new("ShaderNodeUVMap")
+            coordinates_node.uv_map = "TerrainBakeUV"
+            for link in tuple(tree.links):
+                if link.from_node.type == "TEX_COORD" and link.from_socket.name == "Generated":
+                    tree.links.new(coordinates_node.outputs["UV"], link.to_socket)
+        mesh.materials[index] = material_copies[identity]
 
 
 def _remove_source_collection(collection: bpy.types.Collection) -> None:

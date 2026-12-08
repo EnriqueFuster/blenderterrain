@@ -72,9 +72,23 @@ class _ActiveJob:
     result_applied: bool = False
     event_offset: int = 0
     started_monotonic: float = 0.0
+    request_key: str = ""
+    stale: bool = False
 
 
 _active_job: _ActiveJob | None = None
+
+
+def _request_key(properties: Any) -> str:
+    """Bind worker results to geometry and settings, rather than only its bbox."""
+    names = (
+        "roi_geometry_json", "roi_input_mode", "west", "south", "east", "north",
+        "elevation_source", "product", "imagery_product", "elevation_resolution", "imagery_gsd",
+        "imagery_start_date", "imagery_end_date", "imagery_max_cloud", "bathymetry_mode",
+        "tiling_mode", "manual_tile_rows", "manual_tile_columns", "resource_profile",
+        "local_elevation_path", "local_imagery_path",
+    )
+    return json.dumps([getattr(properties, name) for name in names], separators=(",", ":"))
 
 
 def configure(extension_package: str) -> None:
@@ -157,7 +171,10 @@ def _automatic_source_check() -> float | None:
     if properties.job_active:
         return 0.5
     try:
-        if not properties.is_valid and bpy.ops.blender_terrain.validate_roi() != {"FINISHED"}:
+        needs_validation = not properties.is_valid or (
+            not properties.output_plan_ready and not properties.output_budget_message
+        )
+        if needs_validation and bpy.ops.blender_terrain.validate_roi() != {"FINISHED"}:
             return None
         if not properties.discovery_ready and (
             bpy.app.online_access or properties.elevation_source == "LOCAL"
@@ -221,6 +238,15 @@ def start_delivery(context: bpy.types.Context) -> None:
     properties = context.scene.blender_terrain_roi
     if not properties.is_valid or not properties.discovery_ready:
         raise UserInputError("Discover the current sources before downloading data")
+    if not properties.output_plan_ready:
+        raise UserInputError(
+            properties.output_budget_message or "Validate the output settings first"
+        )
+    if (
+        properties.elevation_source == "ONLINE"
+        and properties.imagery_kind != "NONE" and properties.imagery_product == "NONE"
+    ):
+        raise UserInputError("Choose an imagery source or select No Imagery")
     properties.delivery_summary = ""
     if properties.elevation_source != "LOCAL":
         _start_acquisition_worker(context, properties)
@@ -315,7 +341,7 @@ def _acquisition_plan_from_properties(properties: Any, region: RegionOfInterest)
             True,
         )
     ]
-    candidate_sets = [discover_candidates(catalog, region.bounds, product.capabilities.kind)]
+    candidate_sets = [discover_candidates(catalog, region, product.capabilities.kind)]
     if properties.bathymetry_mode != "NONE":
         bathymetry_product = catalog.product(properties.bathymetry_mode)
         bathymetry_layer = LayerRequest(
@@ -332,7 +358,7 @@ def _acquisition_plan_from_properties(properties: Any, region: RegionOfInterest)
                 True,
             )
         )
-        candidate_sets.append(discover_candidates(catalog, region.bounds, DatasetKind.BATHYMETRY))
+        candidate_sets.append(discover_candidates(catalog, region, DatasetKind.BATHYMETRY))
     if properties.imagery_product != "NONE":
         imagery_product = catalog.product(properties.imagery_product)
         temporal_policy = imagery_temporal_policy(
@@ -358,8 +384,8 @@ def _acquisition_plan_from_properties(properties: Any, region: RegionOfInterest)
                 temporal_policy,
             )
         )
-        candidate_sets.append(discover_candidates(catalog, region.bounds, DatasetKind.IMAGERY))
-    request = AcquisitionRequest(region.bounds, tuple(layers))
+        candidate_sets.append(discover_candidates(catalog, region, DatasetKind.IMAGERY))
+    request = AcquisitionRequest(region.bounds, tuple(layers), region=region)
     return create_acquisition_plan(
         request,
         SelectionBundle(tuple(selections)),
@@ -512,6 +538,7 @@ def _launch_worker(
         context.scene.name,
         mode,
         started_monotonic=time.monotonic(),
+        request_key=_request_key(properties),
     )
     properties.job_active = True
     properties.active_job_mode = mode
@@ -583,6 +610,24 @@ def _poll_active_job() -> float | None:
     if properties is None:
         _stop_orphaned_job(active)
         _active_job = None
+        return None
+
+    if active.request_key and active.request_key != _request_key(properties):
+        if not active.stale:
+            request_cancellation(active.directory)
+            active.stale = True
+        if active.process.poll() is None:
+            return _POLL_INTERVAL_SECONDS
+        properties.job_active = False
+        properties.active_job_mode = ""
+        properties.job_state = ""
+        properties.job_message = "Previous result ignored because the area or source changed"
+        properties.job_event_history = "[]"
+        properties.last_job_path = ""
+        _active_job = None
+        if bpy.context.scene.name == active.scene_name:
+            schedule_source_check(bpy.context)
+        _redraw_extension_ui()
         return None
 
     changed = _apply_new_events(active, properties)

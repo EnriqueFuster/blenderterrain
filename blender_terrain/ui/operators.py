@@ -13,6 +13,7 @@ from ..catalog import DatasetKind, ProductRecord, discover_candidates, load_bund
 from ..core import (
     RESOURCE_PROFILES,
     BBoxWGS84,
+    ImportPlan,
     RegionOfInterest,
     bbox_from_center_size,
     bounds_fully_covered,
@@ -25,14 +26,13 @@ from ..core import (
     resolve_local_elevation_paths,
     subdivision_risk_message,
 )
-from ..core.cache_inventory import clear_cache, inspect_cache
 from ..core.planning import catalog_grid_options
-from ..errors import BlenderTerrainError, UserInputError
+from ..errors import BlenderTerrainError, PlanningLimitExceeded, UserInputError
 from ..io.roi_files import read_roi_file
 from ..io.roi_map_server import ROIMapSession
 from ..providers.registry import projected_work_areas, supports_catalog_availability
 from . import job_controller
-from .properties import requested_elevation_resolution, requested_imagery_options
+from .properties import _imagery_kind, requested_elevation_resolution, requested_imagery_options
 from .terrain_bake import bake_and_merge_terrain
 from .terrain_builder import (
     collection_for_import,
@@ -51,73 +51,20 @@ from .terrain_controls import (
 _active_map_session: ROIMapSession | None = None
 
 
-class BLENDERTERRAIN_OT_refresh_cache(bpy.types.Operator):
-    """Inspect extension-owned cache categories without modifying them."""
+class BLENDERTERRAIN_OT_open_data_folder(bpy.types.Operator):
+    """Reveal downloaded sources and intermediate files without modifying them."""
 
-    bl_idname = "blender_terrain.refresh_cache"
-    bl_label = "Refresh Cache"
-
-    def execute(self, context: bpy.types.Context) -> set[str]:
-        properties = context.scene.blender_terrain_roi
-        try:
-            inventory = inspect_cache(job_controller.configured_cache_directory(context))
-        except BlenderTerrainError as exc:
-            self.report({"ERROR"}, str(exc))
-            return {"CANCELLED"}
-        properties.cache_inventory_json = json.dumps(
-            [
-                {
-                    "name": category.name,
-                    "files": category.file_count,
-                    "bytes": category.byte_count,
-                    "partials": category.partial_file_count,
-                }
-                for category in inventory.categories
-            ]
-        )
-        properties.cache_inventory_summary = (
-            f"{inventory.file_count} file(s), {_format_bytes(inventory.byte_count)}"
-        )
-        self.report({"INFO"}, "Cache inventory updated")
-        return {"FINISHED"}
-
-
-class BLENDERTERRAIN_OT_clear_cache(bpy.types.Operator):
-    """Remove one explicitly selected, regenerable cache category."""
-
-    bl_idname = "blender_terrain.clear_cache"
-    bl_label = "Clear Selected Cache"
-
-    def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
-        return context.window_manager.invoke_confirm(
-            self,
-            event,
-            title="Clear BlenderTerrain Cache",
-            message="Remove the selected regenerable cache data?",
-            confirm_text="Remove",
-            icon="TRASH",
-        )
+    bl_idname = "blender_terrain.open_data_folder"
+    bl_label = "Open Dataset Folder"
+    bl_description = "Open the folder containing downloaded rasters and intermediate data"
 
     def execute(self, context: bpy.types.Context) -> set[str]:
-        if job_controller.has_active_job():
-            self.report({"ERROR"}, "Cannot clean the cache while a job is active")
-            return {"CANCELLED"}
-        properties = context.scene.blender_terrain_roi
         try:
-            result = clear_cache(
-                job_controller.configured_cache_directory(context),
-                properties.cache_cleanup_selection,
-            )
-        except BlenderTerrainError as exc:
+            directory = job_controller.configured_cache_directory(context)
+            return bpy.ops.wm.path_open(filepath=str(directory))
+        except (BlenderTerrainError, OSError, RuntimeError) as exc:
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
-        properties.cache_inventory_json = "[]"
-        properties.cache_inventory_summary = "Cache changed; refresh to inspect it"
-        self.report(
-            {"INFO"},
-            f"Removed {result.file_count} file(s), {_format_bytes(result.byte_count)}",
-        )
-        return {"FINISHED"}
 
 
 class BLENDERTERRAIN_OT_retry_job(bpy.types.Operator):
@@ -134,15 +81,6 @@ class BLENDERTERRAIN_OT_retry_job(bpy.types.Operator):
             return {"CANCELLED"}
         self.report({"INFO"}, "Previous job restarted in the background")
         return {"FINISHED"}
-
-
-def _format_bytes(byte_count: int) -> str:
-    value = float(byte_count)
-    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
-        if value < 1024.0 or unit == "TiB":
-            return f"{value:.1f} {unit}" if unit != "B" else f"{int(value)} B"
-        value /= 1024.0
-    raise AssertionError("Unreachable byte unit")
 
 
 class BLENDERTERRAIN_OT_open_roi_map(bpy.types.Operator):
@@ -256,6 +194,9 @@ class BLENDERTERRAIN_OT_validate_roi(bpy.types.Operator):
 
         properties = context.scene.blender_terrain_roi
         previous_validation_message = properties.validation_message
+        properties.output_plan_ready = False
+        properties.output_budget_message = ""
+        properties.suggested_elevation_resolution = 0.0
         try:
             local_inspection = None
             if properties.elevation_source == "LOCAL":
@@ -287,7 +228,11 @@ class BLENDERTERRAIN_OT_validate_roi(bpy.types.Operator):
             else:
                 bounds = _bounds_from_properties(properties, store_derived=True)
             if properties.elevation_source == "ONLINE":
-                _refresh_available_products(properties, bounds)
+                _refresh_available_products(
+                    properties, RegionOfInterest.from_geojson_geometry(
+                        json.loads(properties.roi_geometry_json)
+                    )
+                )
             catalog_product = load_bundled_catalog().product(properties.product)
             if (
                 properties.elevation_source == "ONLINE"
@@ -297,46 +242,12 @@ class BLENDERTERRAIN_OT_validate_roi(bpy.types.Operator):
                 raise UserInputError(
                     "The availability check found no coverage for this product and ROI"
                 )
-            elevation_limit, imagery_limit = RESOURCE_PROFILES[properties.resource_profile]
             if local_inspection is not None:
                 properties.local_native_resolution = local_inspection.native_resolution_metres
-            plan = create_import_plan(
-                bounds=bounds,
-                product=properties.product,
-                elevation_resolution_metres=requested_elevation_resolution(properties),
-                # Local image dimensions are inspected separately, not estimated as WMS output.
-                use_imagery=(
-                    requested_imagery_options(properties)[0] and local_inspection is None
-                ),
-                imagery_gsd_metres=requested_imagery_options(properties)[1],
-                manual_tile_rows=(
-                    properties.manual_tile_rows if properties.tiling_mode == "MANUAL" else None
-                ),
-                manual_tile_columns=(
-                    properties.manual_tile_columns if properties.tiling_mode == "MANUAL" else None
-                ),
-                maximum_elevation_samples=elevation_limit,
-                maximum_imagery_pixels=imagery_limit,
-                **catalog_grid_options(
-                    catalog_product,
-                    None if local_inspection is None else local_inspection.native_resolution_metres,
-                    None if local_inspection is None else local_inspection.projected_bounds[0].epsg,
-                ),
-                projected_bounds_override=(
-                    None if local_inspection is None else local_inspection.projected_bounds
-                ),
-                work_areas_override=(
-                    None
-                    if local_inspection is not None
-                    else projected_work_areas(catalog_product, bounds)
-                ),
-                imagery_native_resolution_metres=(
-                    0.25
-                    if properties.imagery_product == "NONE"
-                    else load_bundled_catalog()
-                    .product(properties.imagery_product)
-                    .capabilities.native_resolution_m
-                ),
+            plan = _output_plan(
+                properties, bounds, requested_elevation_resolution(properties),
+                requested_imagery_options(properties)[0] and local_inspection is None,
+                requested_imagery_options(properties)[1], local_inspection,
             )
         except BlenderTerrainError as exc:
             properties.is_valid = False
@@ -346,6 +257,9 @@ class BLENDERTERRAIN_OT_validate_roi(bpy.types.Operator):
             properties.sample_count = 0
             properties.selected_resolution = 0.0
             properties.imagery_summary = ""
+            properties.imagery_pixel_width = 0
+            properties.imagery_pixel_height = 0
+            properties.imagery_tile_count = 0
             properties.selected_imagery_gsd = 0.0
             properties.terrain_tile_count = 0
             properties.terrain_tile_summary = ""
@@ -356,6 +270,19 @@ class BLENDERTERRAIN_OT_validate_roi(bpy.types.Operator):
             properties.local_elevation_summary = ""
             properties.local_native_resolution = 0.0
             properties.local_imagery_summary = ""
+            if isinstance(exc, PlanningLimitExceeded) and properties.elevation_source == "ONLINE":
+                # Coverage discovery does not allocate the requested output grid.
+                properties.is_valid = True
+                properties.validation_message = "Area validated"
+                properties.output_budget_message = str(exc)
+                properties.suggested_elevation_resolution = exc.suggested_resolution or 0.0
+                if properties.job_state == "INVALID_DATA":
+                    properties.job_state = ""
+                    properties.job_message = ""
+                    properties.job_progress = 0.0
+                self.report({"WARNING"}, str(exc))
+                job_controller.schedule_source_check(context)
+                return {"FINISHED"}
             properties.job_state = "INVALID_DATA"
             properties.job_message = str(exc)
             properties.job_progress = 0.0
@@ -363,6 +290,7 @@ class BLENDERTERRAIN_OT_validate_roi(bpy.types.Operator):
             return {"CANCELLED"}
 
         properties.is_valid = True
+        properties.output_plan_ready = True
         if (
             properties.job_state == "INVALID_DATA"
             and properties.job_message == previous_validation_message
@@ -387,6 +315,9 @@ class BLENDERTERRAIN_OT_validate_roi(bpy.types.Operator):
         properties.sample_count = plan.elevation_sample_count
         properties.selected_resolution = plan.elevation_resolution_metres
         properties.selected_imagery_gsd = 0.0 if plan.imagery is None else plan.imagery.gsd_metres
+        properties.imagery_pixel_width = 0 if plan.imagery is None else plan.imagery.pixel_width
+        properties.imagery_pixel_height = 0 if plan.imagery is None else plan.imagery.pixel_height
+        properties.imagery_tile_count = 0 if plan.imagery is None else plan.imagery.tile_count
         properties.terrain_tile_count = plan.terrain_tile_count
         terrain_tiles = tuple(
             tile
@@ -426,15 +357,52 @@ class BLENDERTERRAIN_OT_validate_roi(bpy.types.Operator):
         return {"FINISHED"}
 
 
-def _refresh_available_products(properties: object, bounds: BBoxWGS84) -> None:
+def _output_plan(
+    properties: object, bounds: BBoxWGS84, elevation_resolution: float | None,
+    use_imagery: bool, imagery_resolution: float | None, local_inspection: object | None = None,
+) -> ImportPlan:
+    """Build the output plan with provider grids and inspected local raster metadata."""
+    catalog = load_bundled_catalog()
+    product = catalog.product(properties.product)
+    elevation_limit, imagery_limit = RESOURCE_PROFILES[properties.resource_profile]
+    return create_import_plan(
+        bounds=bounds, product=product.id, elevation_resolution_metres=elevation_resolution,
+        use_imagery=use_imagery, imagery_gsd_metres=imagery_resolution,
+        manual_tile_rows=(
+            properties.manual_tile_rows if properties.tiling_mode == "MANUAL" else None
+        ),
+        manual_tile_columns=(
+            properties.manual_tile_columns if properties.tiling_mode == "MANUAL" else None
+        ),
+        maximum_elevation_samples=elevation_limit, maximum_imagery_pixels=imagery_limit,
+        **catalog_grid_options(
+            product,
+            None if local_inspection is None else local_inspection.native_resolution_metres,
+            None if local_inspection is None else local_inspection.projected_bounds[0].epsg,
+        ),
+        projected_bounds_override=(
+            None if local_inspection is None else local_inspection.projected_bounds
+        ),
+        work_areas_override=(
+            None if local_inspection is not None else projected_work_areas(product, bounds)
+        ),
+        imagery_native_resolution_metres=(
+            0.25 if properties.imagery_product == "NONE"
+            else catalog.product(properties.imagery_product).capabilities.native_resolution_m
+        ),
+    )
+
+
+def _refresh_available_products(properties: object, bounds: BBoxWGS84 | RegionOfInterest) -> None:
     """Restrict the online product selector to catalog candidates covering the ROI."""
 
     catalog = load_bundled_catalog()
-    had_imagery_candidates = properties.available_imagery_product_ids_json != "[]"
+    elevation_sets = tuple(
+        discover_candidates(catalog, bounds, kind) for kind in (DatasetKind.DTM, DatasetKind.DSM)
+    )
     elevation_candidates = tuple(
         candidate
-        for kind in (DatasetKind.DTM, DatasetKind.DSM)
-        for candidate in discover_candidates(catalog, bounds, kind).valid
+        for candidates in elevation_sets for candidate in candidates.valid
     )
     valid_ids = {candidate.product.id for candidate in elevation_candidates}
     if not valid_ids:
@@ -454,31 +422,93 @@ def _refresh_available_products(properties: object, bounds: BBoxWGS84) -> None:
     ]
     current = properties.product
     current_imagery = properties.imagery_product
+    product_manual = properties.product_is_manual or (
+        not properties.products_initialized and properties.is_property_set("product")
+    )
+    imagery_manual = properties.imagery_is_manual or (
+        not properties.products_initialized and properties.is_property_set("imagery_product")
+    )
     ordered_ids = list(dict.fromkeys(item.product.id for item in elevation_candidates))
-    selected_product = current if current in valid_ids else ordered_ids[0]
-    selected_imagery = current_imagery
-    if current_imagery not in imagery_ids | {"NONE"} or (
-        current_imagery == "NONE" and not had_imagery_candidates
-        and not properties.is_property_set("imagery_product")
-    ):
-        selected_imagery = (
+    typed_ids = [item.product.id for item in elevation_candidates
+                 if item.product.capabilities.kind.value.upper() == properties.elevation_kind]
+    if not product_manual and not typed_ids:
+        raise UserInputError(f"No usable {properties.elevation_kind} source for this ROI")
+    selected_product = current if product_manual else typed_ids[0]
+    typed_imagery = [item for item in imagery_candidates.valid
+                     if _imagery_kind(item.product.id) == properties.imagery_kind]
+    selected_imagery = (
+        current_imagery if imagery_manual else (
             "NONE"
-            if imagery_candidates.recommended is None
-            else imagery_candidates.recommended.product.id
+            if not typed_imagery
+            else typed_imagery[0].product.id
         )
+    )
     properties.internal_update = True
     try:
         # Widen both dynamic enums before changing their value, then restrict them.
         # This avoids transient invalid-enum states when the ROI changes country.
         properties.available_product_ids_json = "[]"
         properties.available_imagery_product_ids_json = "[]"
+        properties.invalid_product_id = (
+            current if product_manual and current not in valid_ids else ""
+        )
+        properties.invalid_imagery_product_id = (
+            current_imagery if imagery_manual and current_imagery not in imagery_ids | {"NONE"}
+            else ""
+        )
         properties.product = selected_product
         properties.imagery_product = selected_imagery
+        properties.elevation_kind = (
+            catalog.product(selected_product).capabilities.kind.value.upper()
+        )
+        if imagery_manual:
+            properties.imagery_kind = _imagery_kind(selected_imagery)
+        properties.product_is_manual = product_manual
+        properties.imagery_is_manual = imagery_manual
+        properties.products_initialized = True
+        properties.candidate_coverage_json = json.dumps({
+            candidate.product.id: {
+                "coverage": candidate.spatial_relation,
+                "scope_partial": candidate.search_scope_partial,
+                "fraction": candidate.coverage_fraction,
+            }
+            for candidates in (*elevation_sets, imagery_candidates)
+            for candidate in (*candidates.valid, *candidates.rejected)
+            if candidate.valid or candidate.product.jurisdiction == "global"
+        })
+        region = (
+            bounds if isinstance(bounds, RegionOfInterest) else RegionOfInterest.from_bbox(bounds)
+        )
+        properties.candidate_diagnostics_json = json.dumps({
+            "roi_geometry": region.fingerprint,
+            "products": {
+                item.product.id: {
+                    "relation": item.spatial_relation,
+                    "reasons": [reason.value for reason in item.rejection_reasons],
+                    "explanation": item.explanation,
+                    "evidence": [{
+                        "kind": observation.kind.value, "source": observation.source,
+                        "version": observation.version, "date": observation.date,
+                        "exhaustive": observation.exhaustive, "uncertain": observation.uncertain,
+                    } for observation in item.evidence],
+                }
+                for candidates in (*elevation_sets, imagery_candidates)
+                for item in (*candidates.valid, *candidates.rejected)
+            },
+        })
         properties.available_product_ids_json = json.dumps(ordered_ids)
         properties.available_imagery_product_ids_json = json.dumps(sorted(imagery_ids))
+        properties.candidate_roi_geometry_json = properties.roi_geometry_json
         properties.unavailable_imagery_json = json.dumps(unavailable_imagery)
     finally:
         properties.internal_update = False
+    invalid = [item for item in (properties.invalid_product_id,
+                                 properties.invalid_imagery_product_id) if item]
+    if invalid:
+        raise UserInputError(
+            f"Selected product(s) {', '.join(invalid)} are not eligible for this ROI. "
+            "The selection was preserved; choose another source or verify its coverage"
+        )
 
 
 def _imagery_unavailable_reason(product: ProductRecord) -> str:
@@ -661,7 +691,9 @@ class BLENDERTERRAIN_OT_discover_sources(bpy.types.Operator):
 
     def execute(self, context: bpy.types.Context) -> set[str]:
         properties = context.scene.blender_terrain_roi
-        if not properties.is_valid:
+        if not properties.is_valid or (
+            not properties.output_plan_ready and not properties.output_budget_message
+        ):
             try:
                 validation = bpy.ops.blender_terrain.validate_roi()
             except RuntimeError as exc:
@@ -717,7 +749,7 @@ class BLENDERTERRAIN_OT_download_data(bpy.types.Operator):
     def execute(self, context: bpy.types.Context) -> set[str]:
         try:
             job_controller.start_delivery(context)
-        except BlenderTerrainError as exc:
+        except (BlenderTerrainError, RuntimeError) as exc:
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
         self.report({"INFO"}, "Data download started in the background")

@@ -9,6 +9,8 @@ from typing import ClassVar
 import bpy
 
 from ..catalog.loader import load_bundled_catalog
+from ..catalog.models import ProductRecord
+from ..core.planning import ELEVATION_WORKING_BYTES_PER_SAMPLE
 from ..providers.registry import (
     supports_imagery_discovery,
 )
@@ -75,11 +77,11 @@ class BLENDERTERRAIN_PT_imported(bpy.types.Panel):
         _draw_imported_section(self.layout, context)
 
 
-class BLENDERTERRAIN_PT_cache(bpy.types.Panel):
-    """Display cache controls as an independent sidebar panel."""
+class BLENDERTERRAIN_PT_downloaded_data(bpy.types.Panel):
+    """Provide access to the downloaded datasets and intermediate files."""
 
-    bl_idname = "BLENDERTERRAIN_PT_cache"
-    bl_label = "4. Cache"
+    bl_idname = "BLENDERTERRAIN_PT_downloaded_data"
+    bl_label = "4. Downloaded Data"
     bl_category = "Terrain"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
@@ -87,10 +89,10 @@ class BLENDERTERRAIN_PT_cache(bpy.types.Panel):
     bl_options: ClassVar[set[str]] = {"DEFAULT_CLOSED"}
 
     def draw_header(self, context: bpy.types.Context) -> None:
-        self.layout.label(icon="DISK_DRIVE")
+        self.layout.label(icon="FILE_FOLDER")
 
     def draw(self, context: bpy.types.Context) -> None:
-        _draw_cache_section(self.layout, context)
+        _draw_downloaded_data_section(self.layout)
 
 
 
@@ -152,12 +154,11 @@ def _draw_area_settings(layout: bpy.types.UILayout, context: bpy.types.Context) 
         icon="CHECKMARK" if properties.is_valid else "INFO",
     )
     layout.separator()
-    if properties.is_valid:
+    if properties.is_valid and properties.output_plan_ready:
         summary = layout.row(align=True)
         summary.scale_y = 0.8
         summary.label(text=properties.crs_summary)
         summary.label(text=f"{properties.area_square_metres / 1_000_000:.2f} km²")
-        summary.label(text=f"{properties.estimated_memory_mib:.1f} MiB+")
 
 
 def _draw_data_section(layout: bpy.types.UILayout, context: bpy.types.Context) -> None:
@@ -187,7 +188,8 @@ def _draw_online_settings(layout: bpy.types.UILayout, properties: object) -> Non
     layout = elevation
     products_loaded = properties.available_product_ids_json != "[]"
     if products_loaded:
-        layout.prop(properties, "product")
+        layout.prop(properties, "elevation_kind")
+        layout.prop(properties, "elevation_choice")
     product = load_bundled_catalog().product(properties.product)
     if properties.product_availability_summary:
         availability_box = layout.box()
@@ -208,7 +210,11 @@ def _draw_online_settings(layout: bpy.types.UILayout, properties: object) -> Non
     _draw_elevation_output_settings(layout, properties)
     layout = parent.box()
     layout.label(text="Imagery", icon="IMAGE_DATA")
-    layout.prop(properties, "imagery_product")
+    layout.prop(properties, "imagery_kind")
+    if properties.imagery_kind != "NONE":
+        layout.prop(properties, "imagery_choice")
+        if properties.imagery_product == "NONE":
+            layout.label(text="Choose a source, or select No Imagery", icon="INFO")
     imagery_product = (
         None
         if properties.imagery_product == "NONE"
@@ -224,56 +230,141 @@ def _draw_online_settings(layout: bpy.types.UILayout, properties: object) -> Non
         dates.prop(properties, "imagery_start_date")
         dates.prop(properties, "imagery_end_date")
         settings.prop(properties, "imagery_max_cloud")
-    unavailable = _unavailable_imagery_entries(properties.unavailable_imagery_json)
-    if unavailable:
-        alternatives = layout.box()
-        alternatives.label(text="Unavailable Local Imagery", icon="INFO")
-        for name, coverage, reason in unavailable:
-            alternatives.label(
-                text=f"{name} ({coverage} coverage): {reason}",
-                icon="LOCKED",
-            )
     _draw_terrain_layout(parent, properties)
-    if properties.is_valid:
-        details = parent.box()
-        details.label(text="Selected Data", icon="INFO")
-        row = details.row(align=True)
-        row.scale_y = 0.8
-        row.label(text=f"Elevation: {_elevation_product_label(properties.product)}")
-        resolution_label = (
-            f"{properties.selected_resolution:g} m (Auto)"
-            if properties.elevation_resolution == "AUTO"
-            else f"{properties.selected_resolution:g} m"
+    if properties.output_budget_message:
+        budget = parent.box()
+        budget.label(text="Adjust output size", icon="INFO")
+        for line in textwrap.wrap(properties.output_budget_message, width=65):
+            budget.label(text=line)
+    if properties.is_valid and properties.output_plan_ready:
+        _draw_selected_data(parent, properties)
+
+
+def _summary_value(layout: bpy.types.UILayout, label: str, value: str, width: int) -> None:
+    row = layout.split(factor=0.4)
+    labels = row.column(align=True)
+    for line in textwrap.wrap(label, width=max(12, int(width * 0.4))):
+        labels.label(text=line)
+    values = row.column(align=True)
+    for line in textwrap.wrap(value, width=max(16, int(width * 0.6))) or ["Not specified"]:
+        values.label(text=line)
+
+
+def _source_metadata(
+    layout: bpy.types.UILayout, product: ProductRecord, width: int,
+) -> None:
+    for line in textwrap.wrap(product.name, width=width):
+        layout.label(text=line)
+    _summary_value(layout, "Provider", product.provider_id.replace("_", " ").upper(), width)
+    if product.version:
+        _summary_value(layout, "Edition", product.version, width)
+    license_id = product.license.identifier
+    if license_id.startswith(("https://", "http://")):
+        row = layout.split(factor=0.4)
+        row.column().label(text="License")
+        row.column().operator("wm.url_open", text="View terms", icon="URL").url = license_id
+    else:
+        _summary_value(layout, "License", license_id, width)
+
+
+def _draw_selected_data(layout: bpy.types.UILayout, properties: object) -> None:
+    header = layout.row()
+    header.alignment = "LEFT"
+    header.prop(
+        properties, "show_selected_data", text="Selected Data",
+        icon="TRIA_DOWN" if properties.show_selected_data else "TRIA_RIGHT",
+        emboss=False,
+    )
+    if not properties.show_selected_data:
+        return
+    details = layout.box()
+    region = bpy.context.region
+    ui_scale = bpy.context.preferences.system.ui_scale
+    width = max(30, min(90, int((region.width - 55) / (7 * ui_scale)))) if region else 65
+    catalog = load_bundled_catalog()
+    _summary_value(details, "Output CRS", properties.crs_summary, width)
+
+    product = catalog.product(properties.product)
+    elevation = details.box()
+    elevation.label(text=f"Elevation · {product.capabilities.kind.value.upper()}",
+                    icon="SEQ_HISTOGRAM")
+    _source_metadata(elevation, product, width)
+    _summary_value(elevation, "Source spacing",
+                   f"{product.capabilities.native_resolution_m:g} m", width)
+    mode = "Auto" if properties.elevation_resolution == "AUTO" else (
+        "Native" if properties.elevation_resolution == "NATIVE" else "Custom"
+    )
+    _summary_value(elevation, "Output spacing",
+                   f"{properties.selected_resolution:g} m ({mode})", width)
+    _summary_value(elevation, "Raster cells", f"{properties.sample_count:,}", width)
+    _summary_value(elevation, "Terrain objects", f"{properties.terrain_tile_count:,}", width)
+    _summary_value(elevation, "Full-grid vertices (est.)",
+                   f"{properties.estimated_base_vertices:,}", width)
+    for line in textwrap.wrap(properties.terrain_tile_summary, width=width):
+        elevation.label(text=line)
+
+    imagery = details.box()
+    imagery.label(text="Imagery", icon="IMAGE_DATA")
+    if properties.imagery_product == "NONE":
+        imagery.label(text="No imagery selected")
+    else:
+        product = catalog.product(properties.imagery_product)
+        _source_metadata(imagery, product, width)
+        _summary_value(imagery, "Source pixel size",
+                       f"{product.capabilities.native_resolution_m:g} m", width)
+        mode = "Auto" if properties.imagery_gsd == "AUTO" else (
+            "Native" if properties.imagery_gsd == "NATIVE" else "Custom"
         )
-        row.label(text=resolution_label)
-        source_resolution = (
-            load_bundled_catalog().product(properties.product).capabilities.native_resolution_m
-        )
-        details.label(
-            text=f'Source: {source_resolution:g} m · Output: {properties.selected_resolution:g} m'
-        )
-        row = details.row(align=True)
-        row.scale_y = 0.8
-        row.label(text=f"Samples: {properties.sample_count:,}")
-        row.label(text=f"Vertices: {properties.estimated_base_vertices:,}")
-        row = details.row(align=True)
-        row.scale_y = 0.8
-        row.label(text=f"Objects: {properties.terrain_tile_count}")
-        row.label(text=properties.terrain_tile_summary)
-        row = details.row(align=True)
-        row.scale_y = 0.8
-        row.label(text=f"Imagery: {properties.imagery_summary}")
-        if properties.imagery_product != "NONE":
-            row.label(text=f"GPU {properties.estimated_texture_gpu_mib:.1f} MiB")
-        marine_name = (
-            "flat water level"
-            if properties.bathymetry_mode == "NONE"
-            else load_bundled_catalog().product(properties.bathymetry_mode).name
-        )
-        details.label(text=f"Marine: {marine_name}")
-        for warning in properties.planning_warning.split(" | "):
-            if warning:
-                details.label(text=warning, icon="INFO")
+        _summary_value(imagery, "Output pixel size",
+                       f"{properties.selected_imagery_gsd:g} m ({mode})", width)
+        if properties.imagery_pixel_width and properties.imagery_pixel_height:
+            _summary_value(imagery, "Image size (est.)", (
+                f"{properties.imagery_pixel_width:,} x {properties.imagery_pixel_height:,} px"
+            ), width)
+            _summary_value(imagery, "Texture tiles (est.)",
+                           f"{properties.imagery_tile_count:,}", width)
+        else:
+            imagery.label(text="Refresh availability to update image size")
+        if properties.delivery_ready and properties.imagery_available:
+            _summary_value(imagery, "Prepared files on disk", _format_bytes(
+                round(properties.imagery_size_mib * 1024**2)
+            ), width)
+
+    marine = details.box()
+    marine.label(text="Marine Elevation", icon="WORLD_DATA")
+    if properties.bathymetry_mode == "NONE":
+        marine.label(text="Flat water level · no bathymetry source")
+    else:
+        product = catalog.product(properties.bathymetry_mode)
+        _source_metadata(marine, product, width)
+        _summary_value(marine, "Source spacing (nominal)",
+                       f"{product.capabilities.native_resolution_m:g} m", width)
+        _summary_value(marine, "Output grid",
+                       f"{properties.selected_resolution:g} m (resampled)", width)
+        for line in textwrap.wrap("Finer output spacing does not add seabed detail.", width=width):
+            marine.label(text=line)
+
+    resources = details.box()
+    resources.label(text="Memory Estimates", icon="MEMORY")
+    _summary_value(resources, "Elevation raster buffers", _format_bytes(
+        properties.sample_count * ELEVATION_WORKING_BYTES_PER_SAMPLE
+    ), width)
+    if properties.imagery_product != "NONE":
+        _summary_value(resources, "Decoded textures (RGBA)", _format_bytes(
+            round(properties.estimated_texture_gpu_mib * 1024**2)
+        ), width)
+    for note in (
+        "Raster estimates exclude Blender meshes, modifiers, bathymetry and image copies.",
+        "Decoded textures are the total across all tiles, not peak RAM or VRAM.",
+    ):
+        for line in textwrap.wrap(note, width=width):
+            resources.label(text=line)
+    for warning in properties.planning_warning.split(" | "):
+        # Full-detail volume notices repeat the structured figures above.
+        if warning and not warning.startswith(("Full-detail elevation:", "Full-detail imagery:")):
+            resources.separator(factor=0.5)
+            for line in textwrap.wrap(warning, width=width):
+                resources.label(text=line)
 
 
 def _draw_local_settings(layout: bpy.types.UILayout, properties: object) -> None:
@@ -321,8 +412,12 @@ def _draw_acquisition_controls(layout: bpy.types.UILayout, properties: object) -
         icon="FILE_REFRESH",
     )
     prepare = controls.row()
-    prepare.enabled = properties.discovery_ready and (
-        bpy.app.online_access or properties.elevation_source == "LOCAL"
+    prepare.operator_context = "INVOKE_DEFAULT"
+    prepare.enabled = (
+        properties.discovery_ready and properties.is_valid and properties.output_plan_ready
+        and (bpy.app.online_access or properties.elevation_source == "LOCAL")
+        and (properties.elevation_source == "LOCAL" or properties.imagery_kind == "NONE"
+             or properties.imagery_product != "NONE")
     )
     prepare.operator(
         "blender_terrain.download_data",
@@ -341,20 +436,25 @@ def _draw_job_activity(layout: bpy.types.UILayout, properties: object) -> None:
     activity = layout.box()
     activity.label(text="Activity", icon="TIME")
     if properties.job_state:
+        state_label = (
+            "Sources found" if properties.job_state == "COMPLETE"
+            and properties.discovery_ready and not properties.delivery_ready
+            else _job_state_label(properties.job_state)
+        )
         activity.progress(
             factor=properties.job_progress,
             type="BAR",
-            text=f"{_job_state_label(properties.job_state)}: {properties.job_progress:.0%}",
+            text=f"{state_label}: {properties.job_progress:.0%}",
         )
     else:
         activity.label(text="No task has been started")
-    failed = properties.job_state in {
-        "NETWORK_ERROR", "INVALID_DATA", "PROVIDER_CHANGED", "NO_COVERAGE"
-    }
-    if failed and properties.job_message:
+    failed = properties.job_state in {"NETWORK_ERROR", "INVALID_DATA", "PROVIDER_CHANGED"}
+    if (failed or properties.job_state == "NO_COVERAGE") and properties.job_message:
         error = activity.box()
-        error.alert = True
-        error.label(text=_job_state_label(properties.job_state), icon="ERROR")
+        error.alert = failed
+        error.label(
+            text=_job_state_label(properties.job_state), icon="ERROR" if failed else "INFO"
+        )
         for line in textwrap.wrap(properties.job_message, width=65):
             error.label(text=line)
     for message, progress in _job_history(properties.job_event_history)[-5:]:
@@ -400,17 +500,9 @@ def _draw_creation_section(layout: bpy.types.UILayout, context: bpy.types.Contex
     controls.operator("blender_terrain.export_prepared_rasters", icon="EXPORT")
 
 
-def _draw_cache_section(layout: bpy.types.UILayout, context: bpy.types.Context) -> None:
-    properties = context.scene.blender_terrain_roi
-    layout.label(text=properties.cache_inventory_summary, icon="DISK_DRIVE")
-    layout.operator("blender_terrain.refresh_cache", icon="FILE_REFRESH")
-    for name, files, bytes_, partials in _cache_entries(properties.cache_inventory_json):
-        suffix = f", {partials} incomplete" if partials else ""
-        layout.label(text=f"{name.title()}: {files} file(s), {_format_bytes(bytes_)}{suffix}")
-    controls = layout.column()
-    controls.enabled = not properties.job_active
-    controls.prop(properties, "cache_cleanup_selection")
-    controls.operator("blender_terrain.clear_cache", icon="TRASH")
+def _draw_downloaded_data_section(layout: bpy.types.UILayout) -> None:
+    layout.label(text="Downloaded rasters and intermediate files")
+    layout.operator("blender_terrain.open_data_folder", icon="FILE_FOLDER")
 
 
 def _draw_imported_section(layout: bpy.types.UILayout, context: bpy.types.Context) -> None:
@@ -471,15 +563,8 @@ def _job_state_label(state: str) -> str:
         "DOWNLOADING_ELEVATION": "Downloading elevation",
         "DOWNLOADING_IMAGERY": "Downloading imagery",
         "PROCESSING_ELEVATION": "Processing elevation",
+        "NO_COVERAGE": "No data for the selected product",
     }.get(state, state.replace("_", " ").title())
-
-
-def _elevation_product_label(product_id: str) -> str:
-    try:
-        product = load_bundled_catalog().product(product_id)
-    except KeyError:
-        return product_id
-    return f"{product.name} {product.capabilities.kind.value.upper()}"
 
 
 def _job_history(serialized: str) -> tuple[tuple[str, float | None], ...]:
@@ -520,47 +605,6 @@ def _availability_entries(serialized: str) -> tuple[tuple[str, str, int], ...]:
         file_count = value.get("file_count", 0)
         if isinstance(product, str) and isinstance(status, str) and isinstance(file_count, int):
             entries.append((product, status, file_count))
-    return tuple(entries)
-
-
-def _unavailable_imagery_entries(
-    serialized: str,
-) -> tuple[tuple[str, str, str], ...]:
-    try:
-        values = json.loads(serialized)
-    except json.JSONDecodeError:
-        return ()
-    if not isinstance(values, list):
-        return ()
-    entries: list[tuple[str, str, str]] = []
-    for value in values:
-        if not isinstance(value, dict):
-            continue
-        fields = (value.get("name"), value.get("coverage"), value.get("reason"))
-        if all(isinstance(field, str) for field in fields):
-            entries.append((fields[0], fields[1], fields[2]))
-    return tuple(entries)
-
-
-def _cache_entries(serialized: str) -> tuple[tuple[str, int, int, int], ...]:
-    try:
-        values = json.loads(serialized)
-    except json.JSONDecodeError:
-        return ()
-    if not isinstance(values, list):
-        return ()
-    entries: list[tuple[str, int, int, int]] = []
-    for value in values:
-        if not isinstance(value, dict):
-            continue
-        fields = (
-            value.get("name"),
-            value.get("files"),
-            value.get("bytes"),
-            value.get("partials"),
-        )
-        if isinstance(fields[0], str) and all(isinstance(field, int) for field in fields[1:]):
-            entries.append((fields[0], fields[1], fields[2], fields[3]))
     return tuple(entries)
 
 

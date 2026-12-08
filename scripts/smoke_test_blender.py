@@ -75,6 +75,68 @@ def check_workflow_regressions(extension, controller):
     properties.last_job_path = ""
     properties.job_state = ""
 
+    # Equal envelopes do not make results for a different polygon current.
+    old_geometry = properties.roi_geometry_json
+    square = {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]]}
+    triangle = {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [0, 1], [0, 0]]]}
+    properties.roi_geometry_json = json.dumps(square)
+    key = controller._request_key(properties)
+    properties.roi_geometry_json = json.dumps(triangle)
+    assert key != controller._request_key(properties)
+    with TemporaryDirectory() as temporary:
+        directory = Path(temporary)
+        (directory / "result.json").write_text('{"state":"COMPLETE"}')
+        properties.job_active = True
+        controller._active_job = controller._ActiveJob(
+            SimpleNamespace(poll=lambda: 0), directory, bpy.context.scene.name,
+            "provider_discovery", request_key=key,
+        )
+        with patch.object(controller, "_apply_result") as applied:
+            assert controller._poll_active_job() is None
+            applied.assert_not_called()
+        assert not properties.job_active and controller._active_job is None
+    properties.roi_geometry_json = old_geometry
+
+
+def check_dataset_folder_access(extension, controller):
+    operators = extension.blender_terrain.ui.operators
+    cls = operators.BLENDERTERRAIN_OT_open_data_folder
+    reports = []
+    operator = SimpleNamespace(report=lambda level, message: reports.append((level, message)))
+    opened = []
+    assert "filepath" in bpy.ops.wm.path_open.get_rna_type().properties
+    mock_bpy = SimpleNamespace(ops=SimpleNamespace(wm=SimpleNamespace(
+        path_open=lambda **kwargs: opened.append(kwargs["filepath"]) or {"FINISHED"}
+    )))
+    with TemporaryDirectory() as temporary:
+        directory = Path(temporary) / "Raw datasets"
+        directory.mkdir()
+        source = directory / "source.tif"
+        source.write_bytes(b"existing source data")
+        properties = bpy.context.scene.blender_terrain_roi
+        properties.job_active = True
+        with patch.object(controller, "configured_cache_directory", return_value=directory), \
+             patch.object(operators, "bpy", mock_bpy):
+            assert cls.execute(operator, bpy.context) == {"FINISHED"}
+        properties.job_active = False
+        assert opened == [str(directory)]
+        assert source.read_bytes() == b"existing source data"
+    with patch.object(controller, "configured_cache_directory", side_effect=(
+        extension.blender_terrain.errors.UserInputError("Choose a cache directory in preferences")
+    )), patch.object(operators, "bpy", mock_bpy):
+        assert cls.execute(operator, bpy.context) == {"CANCELLED"}
+    assert len(opened) == 1
+    assert reports[-1][0] == {"ERROR"}
+
+    def cannot_open(**kwargs):
+        raise RuntimeError("Cannot open folder")
+
+    mock_bpy.ops.wm.path_open = cannot_open
+    with patch.object(controller, "configured_cache_directory", return_value=Path("unused")), \
+         patch.object(operators, "bpy", mock_bpy):
+        assert cls.execute(operator, bpy.context) == {"CANCELLED"}
+    assert reports[-1] == ({"ERROR"}, "Cannot open folder")
+
 
 def check_map_validation_failure(extension):
     operators = extension.blender_terrain.ui.operators
@@ -113,18 +175,23 @@ def check_map_validation_failure(extension):
 
 def check_morocco_preflight():
     properties = bpy.context.scene.blender_terrain_roi
+    # This case exercises initial automatic recommendations, not a manual override.
+    properties.products_initialized = True
+    properties.product_is_manual = False
+    properties.imagery_is_manual = False
     properties.roi_input_mode = "BOUNDING_BOX"
     properties.west, properties.south = -7, 30
     properties.east, properties.north = -6, 31
     properties.elevation_resolution = "NATIVE"
+    properties.imagery_product = "SENTINEL2_L2A"
     properties.imagery_gsd = "NATIVE"
     with suppress(RuntimeError):
         bpy.ops.blender_terrain.validate_roi()
-    assert not properties.is_valid
+    assert properties.is_valid and properties.output_plan_ready
     assert properties.product in {"GEDTM30_V11", "COPERNICUS_GLO30_2021"}
-    assert properties.job_state == "INVALID_DATA"
-    assert "10 m/pixel" in properties.job_message
-    assert "67,108,864" in properties.job_message
+    assert properties.job_state != "INVALID_DATA"
+    assert properties.selected_imagery_gsd == 10
+    assert not properties.output_budget_message
     assert (
         properties.west, properties.south, properties.east, properties.north
     ) == (-7, 30, -6, 31)
@@ -132,6 +199,299 @@ def check_morocco_preflight():
     assert not properties.job_state
     assert bpy.ops.blender_terrain.validate_roi() == {"FINISHED"}
     assert properties.is_valid
+
+
+def check_pyrenees_output_budget(extension):
+    properties = bpy.context.scene.blender_terrain_roi
+    properties.available_product_ids_json = "[]"
+    properties.product = "FR_MNS_CORREL_50CM"
+    properties.imagery_product = "NONE"
+    properties.roi_input_mode = "BOUNDING_BOX"
+    properties.west, properties.south = 0.828553, 42.635811
+    properties.east, properties.north = 1.063844, 42.791203
+    properties.elevation_resolution = "NATIVE"
+    assert bpy.ops.blender_terrain.validate_roi() == {"FINISHED"}
+    assert properties.is_valid and properties.output_plan_ready
+    assert properties.product == "FR_MNS_CORREL_50CM"
+    assert properties.elevation_resolution == "NATIVE"
+    assert properties.selected_resolution == 0.5
+    assert not properties.output_budget_message
+    assert properties.job_state != "INVALID_DATA"
+    assert not json.loads(properties.unavailable_imagery_json)
+    items = extension.blender_terrain.ui.properties._product_items(properties, bpy.context)
+    assert all("search scope" not in item[1] and "to verify" not in item[1] for item in items)
+    # Discovery and preparation preserve explicit spacing without a downgrade dialog.
+    extension.blender_terrain.ui.job_controller.start_discovery(bpy.context)
+    assert properties.discovery_ready
+    properties.elevation_resolution = "AUTO"
+    assert bpy.ops.blender_terrain.validate_roi() == {"FINISHED"}
+    assert properties.output_plan_ready and properties.selected_resolution == 5
+    assert not properties.output_budget_message
+
+
+def check_layer_type_selectors(extension):
+    properties = bpy.context.scene.blender_terrain_roi
+    module = extension.blender_terrain.ui.properties
+    properties.elevation_kind = "DTM"
+    assert bpy.ops.blender_terrain.validate_roi() == {"FINISHED"}
+    assert properties.elevation_choice == properties.product
+    catalog = extension.blender_terrain.catalog.load_bundled_catalog()
+    assert all(
+        catalog.product(item[0]).capabilities.kind.value == "dtm"
+        for item in module._elevation_choices(properties, bpy.context)
+    )
+    assert any(item[0] == "GEDTM30_V11"
+               for item in module._elevation_choices(properties, bpy.context))
+    properties.elevation_choice = "FR_RGE_ALTI_1M"
+    assert properties.product == "FR_RGE_ALTI_1M" and properties.product_is_manual
+    properties.imagery_kind = "AERIAL"
+    assert properties.imagery_product == "FR_BD_ORTHO"
+    assert properties.imagery_choice == "FR_BD_ORTHO"
+    imagery = module._imagery_choices(properties, bpy.context)
+    assert any(item[0] == "SENTINEL2_L2A" and "Global alternative" in item[1]
+               for item in imagery)
+    properties.imagery_choice = "SENTINEL2_L2A"
+    assert properties.imagery_kind == "SATELLITE" and properties.imagery_is_manual
+    assert properties.imagery_product == "SENTINEL2_L2A"
+    properties.imagery_kind = "NONE"
+    assert properties.imagery_product == "NONE" and properties.imagery_is_manual
+    assert bpy.ops.blender_terrain.validate_roi() == {"FINISHED"}
+    assert properties.imagery_product == "NONE"
+    assert properties.product == "FR_RGE_ALTI_1M"
+    # An aerial view without a local product offers a global alternative, but
+    # cannot silently prepare a terrain without imagery or switch to satellite.
+    properties.west, properties.south = -5.4, 35.1
+    properties.east, properties.north = -5.3, 35.2
+    properties.product_is_manual = False
+    properties.imagery_kind = "AERIAL"
+    assert bpy.ops.blender_terrain.validate_roi() == {"FINISHED"}
+    assert properties.imagery_kind == "AERIAL" and properties.imagery_product == "NONE"
+    properties.discovery_ready = True
+    try:
+        extension.blender_terrain.ui.job_controller.start_delivery(bpy.context)
+    except extension.blender_terrain.errors.UserInputError as exc:
+        assert "Choose an imagery source" in str(exc)
+    else:
+        raise AssertionError("Missing imagery must require an explicit choice")
+
+
+def check_spanish_selector_scope(extension):
+    properties = bpy.context.scene.blender_terrain_roi
+    module = extension.blender_terrain.ui.properties
+    properties.roi_input_mode = "BOUNDING_BOX"
+    properties.available_product_ids_json = "[]"
+    properties.product = "FR_RGE_ALTI_1M"
+    properties.imagery_product = "NONE"
+    properties.west, properties.south = 2.34, 48.85
+    properties.east, properties.north = 2.35, 48.86
+    assert bpy.ops.blender_terrain.validate_roi() == {"FINISHED"}
+    properties.west, properties.south = -0.931090, 42.606438
+    properties.east, properties.north = -0.917357, 42.616547
+    # The UI must not reuse French options during the debounce before validation.
+    assert not any(item[0].startswith("FR_")
+                   for item in module._elevation_choices(properties, bpy.context))
+    with suppress(RuntimeError):
+        bpy.ops.blender_terrain.validate_roi()
+    assert properties.product == "FR_RGE_ALTI_1M"  # Preserve manual identity, not its eligibility.
+    assert not any(item[0].startswith("FR_")
+                   for item in module._elevation_choices(properties, bpy.context))
+    properties.product = "MDT02"
+    assert bpy.ops.blender_terrain.validate_roi() == {"FINISHED"}
+    properties.elevation_kind = "DSM"
+    assert properties.product == "MDS02"  # Use ranked initial choices, not TOML order.
+    assert bpy.ops.blender_terrain.validate_roi() == {"FINISHED"}
+    assert not any(item[0].startswith("FR_")
+                   for item in module._imagery_choices(properties, bpy.context))
+
+
+def check_selection_display_lifetime(extension):
+    properties = bpy.context.scene.blender_terrain_roi
+    module = extension.blender_terrain.ui.properties
+    bounds = extension.blender_terrain.core.BBoxWGS84(6.844024, 44.081059, 6.867827, 44.096680)
+    properties.roi_input_mode = "MAP_POLYGON"
+    properties.roi_geometry_json = json.dumps(
+        extension.blender_terrain.core.RegionOfInterest.from_bbox(bounds).to_geojson_geometry()
+    )
+    properties.available_product_ids_json = "[]"
+    properties.available_imagery_product_ids_json = "[]"
+    properties.product = "FR_MNS_CORREL_50CM"
+    properties.imagery_product = "FR_BD_ORTHO"
+    properties.elevation_resolution = "NATIVE"
+    properties.imagery_gsd = "NATIVE"
+    assert bpy.ops.blender_terrain.validate_roi() == {"FINISHED"}
+    assert properties.is_valid and properties.output_plan_ready
+    for enum, build_items, selected in (
+        ("elevation_choice", module._elevation_choices, "FR_MNS_CORREL_50CM"),
+        ("imagery_choice", module._imagery_choices, "FR_BD_ORTHO"),
+    ):
+        # Blender holds references to item strings while reading the selection.
+        # Every text reference must remain stable when RNA re-enumerates items.
+        emitted = build_items(properties, bpy.context)
+        rows = tuple(emitted)
+        assert getattr(properties, enum) == selected
+        assert all(
+            all(a is b for a, b in zip(before[:3], after[:3], strict=True))
+            for before, after in zip(rows, emitted, strict=True)
+        ), enum
+        setattr(properties, enum, selected)
+        assert getattr(properties, enum) == selected
+        assert bpy.ops.blender_terrain.validate_roi() == {"FINISHED"}
+        assert getattr(properties, enum) == selected
+    for selected in ("COPERNICUS_GLO30_2021", "FR_MNS_CORREL_50CM"):
+        properties.elevation_choice = selected
+        assert properties.product == selected and properties.product_is_manual
+        assert properties.elevation_choice == selected
+        assert bpy.ops.blender_terrain.validate_roi() == {"FINISHED"}
+        assert properties.elevation_choice == selected
+
+
+def check_download_output_adjustment(extension):
+    properties = bpy.context.scene.blender_terrain_roi
+    controller = extension.blender_terrain.ui.job_controller
+    properties.roi_input_mode = "BOUNDING_BOX"
+    properties.available_product_ids_json = "[]"
+    properties.available_imagery_product_ids_json = "[]"
+    properties.west, properties.south = -5.635300, 42.961071
+    properties.east, properties.north = -5.516510, 43.027702
+    properties.product = "MDS02"
+    properties.imagery_product = "PNOA_MA"
+    properties.elevation_resolution = "NATIVE"
+    properties.imagery_gsd = "NATIVE"
+    assert bpy.ops.blender_terrain.validate_roi() == {"FINISHED"}
+    assert properties.is_valid and properties.output_plan_ready
+    properties.discovery_ready = True
+    region = properties.roi_geometry_json
+    assert properties.selected_resolution == 2
+    assert properties.selected_imagery_gsd == 0.25
+    with patch.object(controller, "start_delivery") as launch:
+        assert bpy.ops.blender_terrain.download_data() == {"FINISHED"}
+        launch.assert_called_once()
+    assert properties.elevation_resolution == "NATIVE" and properties.imagery_gsd == "NATIVE"
+    assert properties.product == "MDS02" and properties.imagery_product == "PNOA_MA"
+    assert properties.roi_geometry_json == region
+
+
+def check_bake_texture_alignment(extension, directory):
+    """Compare rendered pixels across a join of differently sized textured tiles."""
+    import numpy as np
+
+    builder = extension.blender_terrain.ui.terrain_builder
+    baker = extension.blender_terrain.ui.terrain_bake
+    bounds_type = extension.blender_terrain.models.ProjectedBounds
+    write_png = extension.blender_terrain.io.png_validation.write_rgb_png
+    previous_scene = bpy.context.window.scene
+    scene = bpy.data.scenes.new("Bake alignment regression")
+    bpy.context.window.scene = scene
+    import_id = "alignment-regression"
+    collection = bpy.data.collections.new("Bake alignment tiles")
+    collection["blender_terrain_import_id"] = import_id
+    scene.collection.children.link(collection)
+    materials = []
+    try:
+        for index, (left, width) in enumerate(((0.0, 2.0), (2.0, 3.0))):
+            path = directory / f"alignment-source-{index}.png"
+            pixels = np.zeros((16, 16, 3), np.uint8)
+            pixels[:, :, 0] = np.arange(16, dtype=np.uint8)[None, :] * 16
+            pixels[:, :, 1] = np.arange(16, dtype=np.uint8)[:, None] * 16
+            pixels[:, :, 2] = 50 + index * 100
+            write_png(path, pixels)
+            bounds = bounds_type(600000 + left, 4500000, 600000 + left + width, 4500002, 25830)
+            marine_mask = np.zeros((16, 16), np.uint8)
+            marine_mask[:4, 8:] = 1
+            mask_image = builder._create_marine_mask_image(
+                f"Alignment marine mask {index}", marine_mask,
+            )
+            material = builder._create_imagery_material(
+                f"Alignment material {index}", bounds,
+                (builder._ImageryEntry(path, bounds),), import_id, mask_image,
+            )
+            materials.append(material)
+            # Emission isolates mapping from lighting, normals and render noise.
+            tree = material.node_tree
+            shader = next(node for node in tree.nodes if node.type == "BSDF_PRINCIPLED")
+            colour = shader.inputs["Base Color"].links[0].from_socket
+            emission = tree.nodes.new("ShaderNodeEmission")
+            tree.links.new(colour, emission.inputs["Color"])
+            output = next(node for node in tree.nodes if node.type == "OUTPUT_MATERIAL")
+            tree.links.new(emission.outputs[0], output.inputs["Surface"])
+            mesh = bpy.data.meshes.new(f"Alignment mesh {index}")
+            # Nonzero local origins ensure coordinates cannot assume an origin of zero.
+            mesh.from_pydata(
+                [(3, 4, 0), (3 + width, 4, 0), (3 + width, 6, 0), (3, 6, 0)],
+                [], [(0, 1, 2, 3)],
+            )
+            heightmap_uv = mesh.uv_layers.new(name="TerrainUV")
+            heightmap_uv.uv.foreach_set(
+                "vector", np.array((0.25, 0.25, 0.75, 0.25, 0.75, 0.75, 0.25, 0.75)),
+            )
+            mesh.materials.append(material)
+            object_ = bpy.data.objects.new(f"Alignment tile {index}", mesh)
+            object_.location = (left - 3, -4, 0)
+            object_["blender_terrain_import_id"] = import_id
+            object_["blender_terrain_epsg"] = 25830
+            collection.objects.link(object_)
+        camera_data = bpy.data.cameras.new("Alignment camera")
+        camera = bpy.data.objects.new("Alignment camera", camera_data)
+        scene.collection.objects.link(camera)
+        camera.location = (2.5, 1, 10)
+        camera_data.type = "ORTHO"
+        camera_data.ortho_scale = 6
+        scene.camera = camera
+        scene.render.engine = "CYCLES"
+        scene.cycles.device = "CPU"
+        scene.cycles.samples = 1
+        scene.cycles.use_denoising = False
+        scene.render.resolution_x = 192
+        scene.render.resolution_y = 96
+        scene.render.resolution_percentage = 100
+        scene.render.image_settings.file_format = "PNG"
+
+        def render_pixels(name):
+            scene.render.filepath = str(directory / name)
+            bpy.ops.render.render(write_still=True)
+            image = bpy.data.images.load(scene.render.filepath, check_existing=False)
+            try:
+                data = np.empty(len(image.pixels), np.float32)
+                image.pixels.foreach_get(data)
+                return data
+            finally:
+                bpy.data.images.remove(image)
+
+        before = render_pixels("alignment-before.png")
+        baked = baker.bake_and_merge_terrain(bpy.context, import_id)
+        after = render_pixels("alignment-after.png")
+        difference = float(np.max(np.abs(before - after)))
+        assert difference <= 2 / 255, f"Bake shifted texture pixels: {difference}"
+        assert len(baked.data.polygons) == 2
+        assert len(baked.data.vertices) == 6
+        assert any(
+            node.outputs["Generated"].is_linked
+            for node in materials[0].node_tree.nodes if node.type == "TEX_COORD"
+        )
+        print(f"Bake render alignment preserved; maximum pixel difference {difference:.6f}")
+    finally:
+        bpy.context.window.scene = previous_scene
+        objects = tuple(scene.objects)
+        collections = tuple(scene.collection.children)
+        bpy.data.scenes.remove(scene)
+        for object_ in objects:
+            data = object_.data
+            bpy.data.objects.remove(object_, do_unlink=True)
+            if isinstance(data, bpy.types.Mesh) and data.users == 0:
+                bpy.data.meshes.remove(data)
+            elif isinstance(data, bpy.types.Camera) and data.users == 0:
+                bpy.data.cameras.remove(data)
+        for collection in collections:
+            bpy.data.collections.remove(collection)
+        for material in tuple(bpy.data.materials):
+            if material.get("blender_terrain_import_id") == import_id and material.users == 0:
+                bpy.data.materials.remove(material)
+        for image in tuple(bpy.data.images):
+            if (
+                image.name.startswith(("alignment-source-", "Alignment marine mask"))
+                and image.users == 0
+            ):
+                bpy.data.images.remove(image)
 
 
 def main() -> None:
@@ -154,7 +514,8 @@ def main() -> None:
         assert "BLENDERTERRAIN_PT_main" in panel_ids
         panels = [class_type for class_type in classes if issubclass(class_type, bpy.types.Panel)]
         assert [panel.bl_label for panel in panels] == [
-            "1. Data Acquisition", "2. Terrain Creation", "3. Imported Terrain", "4. Cache"
+            "1. Data Acquisition", "2. Terrain Creation", "3. Imported Terrain",
+            "4. Downloaded Data",
         ]
         assert all(not getattr(panel, "bl_parent_id", "") for panel in panels)
         assert "BLENDERTERRAIN_PT_source" not in panel_ids
@@ -179,11 +540,25 @@ def main() -> None:
         properties.roi_input_mode = "BOUNDING_BOX"
         properties.west, properties.south = -0.39, 39.46
         properties.east, properties.north = -0.37, 39.48
+        properties.available_product_ids_json = "[]"
+        properties.available_imagery_product_ids_json = "[]"
+        properties.invalid_product_id = ""
+        properties.invalid_imagery_product_id = ""
+        properties.product = "MDT02"
+        properties.imagery_product = "PNOA_MA"
         properties.internal_update = False
         if _cycle == 0:
+            with TemporaryDirectory() as temporary:
+                check_bake_texture_alignment(extension, Path(temporary))
+            check_dataset_folder_access(extension, job_controller)
             check_workflow_regressions(extension, job_controller)
             check_map_validation_failure(extension)
             check_morocco_preflight()
+            check_pyrenees_output_budget(extension)
+            check_layer_type_selectors(extension)
+            check_spanish_selector_scope(extension)
+            check_selection_display_lifetime(extension)
+            check_download_output_adjustment(extension)
             properties.roi_input_mode = "BOUNDING_BOX"
             properties.west, properties.south = -0.39, 39.46
             properties.east, properties.north = -0.37, 39.48
@@ -314,6 +689,7 @@ def main() -> None:
         properties.south = 48.85
         properties.east = 2.36
         properties.north = 48.87
+        properties.imagery_is_manual = False
         assert bpy.ops.blender_terrain.validate_roi() == {"FINISHED"}
         assert json.loads(properties.available_product_ids_json) == [
             "FR_RGE_ALTI_1M",
@@ -356,6 +732,9 @@ def main() -> None:
         properties.south = 51.5
         properties.east = -0.129
         properties.north = 51.5005
+        properties.product_is_manual = False
+        properties.imagery_is_manual = False
+        properties.imagery_kind = "SATELLITE"
         assert bpy.ops.blender_terrain.validate_roi() == {"FINISHED"}
         assert json.loads(properties.available_product_ids_json) == [
             "GB_ENG_EA_LIDAR_COMPOSITE_1M_DTM",
@@ -412,6 +791,7 @@ def main() -> None:
         properties.south = 51.48
         properties.east = -3.1795
         properties.north = 51.4805
+        properties.product_is_manual = False
         assert bpy.ops.blender_terrain.validate_roi() == {"FINISHED"}
         assert {
             "GB_WLS_DMW_LIDAR_1M_32F_DTM", "GB_WLS_DMW_LIDAR_1M_32F_DSM",
@@ -435,6 +815,7 @@ def main() -> None:
         properties.south = 57.480
         properties.east = -4.870
         properties.north = 57.482
+        properties.product_is_manual = False
         assert bpy.ops.blender_terrain.validate_roi() == {"FINISHED"}
         assert {
             "GB_SCT_SRSP_PHASE1_DTM",
@@ -486,12 +867,58 @@ def main() -> None:
         assert properties.elevation_source == "LOCAL"
         properties.elevation_source = "ONLINE"
         if _cycle == 1:
+            check_manual_spatial_selection(extension)
             check_local_imagery_formats(extension)
         extension.unregister()
         assert not any(class_type.is_registered for class_type in classes)
         assert not hasattr(bpy.types.Scene, "blender_terrain_roi")
         assert not job_controller.timer_is_registered()
     print("BlenderTerrain register/unregister smoke test passed")
+
+
+def check_manual_spatial_selection(extension):
+    package = extension.blender_terrain
+    properties = bpy.context.scene.blender_terrain_roi
+    properties.available_product_ids_json = "[]"
+    properties.available_imagery_product_ids_json = "[]"
+    properties.product = "FR_RGE_ALTI_1M"
+    properties.imagery_product = "NONE"
+    properties.roi_input_mode = "BOUNDING_BOX"
+    properties.west, properties.south = 2.34, 48.85
+    properties.east, properties.north = 2.35, 48.86
+    assert bpy.ops.blender_terrain.validate_roi() == {"FINISHED"}
+    properties.west, properties.south = 7.42, 46.93
+    properties.east, properties.north = 7.43, 46.94
+    with suppress(RuntimeError):
+        bpy.ops.blender_terrain.validate_roi()
+    assert not properties.is_valid
+    assert properties.product == "FR_RGE_ALTI_1M"
+    assert properties.invalid_product_id == "FR_RGE_ALTI_1M"
+    assert properties.product not in json.loads(properties.available_product_ids_json)
+    diagnostics = json.loads(properties.candidate_diagnostics_json)
+    assert diagnostics["products"][properties.product]["relation"] == "unknown"
+    items = package.ui.properties._product_items(properties, bpy.context)
+    assert "not eligible" in next(item[1] for item in items if item[0] == properties.product)
+    region = package.core.RegionOfInterest.from_geojson_geometry(
+        json.loads(properties.roi_geometry_json)
+    )
+    assert diagnostics["roi_geometry"] == region.fingerprint
+    try:
+        package.ui.job_controller._acquisition_plan_from_properties(properties, region)
+    except package.errors.SelectionError:
+        pass
+    else:
+        raise AssertionError("An invalid manual product must not enter an acquisition plan")
+    with TemporaryDirectory() as temporary:
+        path = str(Path(temporary) / "manual-selection.blend")
+        assert bpy.ops.wm.save_as_mainfile(filepath=path) == {"FINISHED"}
+        assert bpy.ops.wm.open_mainfile(filepath=path) == {"FINISHED"}
+        properties = bpy.context.scene.blender_terrain_roi
+        assert properties.product == "FR_RGE_ALTI_1M" and properties.product_is_manual
+        assert properties.imagery_product == "NONE" and properties.imagery_is_manual
+    properties.product = "CH_SWISSALTI3D"
+    assert bpy.ops.blender_terrain.validate_roi() == {"FINISHED"}
+    assert not properties.invalid_product_id
 
 
 def check_local_imagery_formats(extension):
@@ -845,10 +1272,12 @@ def _smoke_terrain_operator(
             for object_ in collection.objects
             if isinstance(object_.data, bpy.types.Mesh)
         )
-        source_materials = {
-            material.as_pointer()
+        source_images = {
+            node.image.as_pointer()
             for object_ in source_objects
             for material in object_.data.materials
+            for node in material.node_tree.nodes
+            if node.type == "TEX_IMAGE" and node.image is not None
         }
         materials = tuple({
             material.as_pointer(): material
@@ -872,9 +1301,12 @@ def _smoke_terrain_operator(
         assert baked.get("blender_terrain_source_import_id") == properties.import_id
         assert len(baked.modifiers) == 0
         assert "TerrainUV" in baked.data.uv_layers
-        assert source_materials.issubset(
-            {material.as_pointer() for material in baked.data.materials}
-        )
+        assert source_images == {
+            node.image.as_pointer() for material in baked.data.materials
+            for node in material.node_tree.nodes
+            if node.type == "TEX_IMAGE" and node.image is not None
+        }
+        baked_materials = tuple(baked.data.materials)
         assert source_collection_name not in bpy.data.collections
         assert all(name not in bpy.data.textures for name in heightmap_texture_names)
         assert all(name not in bpy.data.images for name in heightmap_image_names)
@@ -889,7 +1321,7 @@ def _smoke_terrain_operator(
         bpy.data.objects.remove(baked, do_unlink=True)
         bpy.data.meshes.remove(baked_mesh)
         bpy.data.collections.remove(baked_collection)
-        for material in materials:
+        for material in set(materials + baked_materials):
             bpy.data.materials.remove(material)
         if use_imagery:
             for image_path in image_paths:
