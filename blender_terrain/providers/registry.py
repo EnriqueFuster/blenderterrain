@@ -151,7 +151,7 @@ def bathymetry_processor(product_id: str) -> BathymetryProcessor | None:
 
 
 def supports_catalog_availability(provider_id: str) -> bool:
-    """Return whether a provider implements the legacy availability probe."""
+    """Return whether a provider implements the availability probe worker."""
 
     return provider_id == "ign_cnig"
 
@@ -197,7 +197,7 @@ def source_discovery_summary(
 
 
 def provider_job_runners() -> dict[str, Callable[[Path], object]]:
-    """Return provider-owned legacy worker modes for the shared entry point."""
+    """Return provider-owned worker modes for the shared entry point."""
 
     from .spain.cnig_jobs import run_cnig_availability_job, run_cnig_discovery_job
     from .worldwide.sentinel2_jobs import run_sentinel2_discovery_job

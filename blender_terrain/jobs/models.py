@@ -8,6 +8,7 @@ from enum import StrEnum
 from typing import Any
 from uuid import UUID
 
+from ..core.planning import MAX_ELEVATION_SAMPLES, MAX_IMAGERY_PIXELS
 from ..core.roi import BBoxWGS84, RegionOfInterest
 from ..errors import JobFormatError, UserInputError
 from ..models import ProjectedBounds
@@ -36,7 +37,7 @@ class JobState(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class DiscoveryJob:
-    """Inputs for the legacy provider discovery and local-raster worker contract."""
+    """Inputs for provider discovery and local-raster preparation workers."""
 
     task_id: str
     import_id: str
@@ -53,8 +54,8 @@ class DiscoveryJob:
     local_imagery_bounds: ProjectedBounds | None = None
     local_imagery_width: int | None = None
     local_imagery_height: int | None = None
-    maximum_elevation_samples: int = 16_777_216
-    maximum_imagery_pixels: int = 67_108_864
+    maximum_elevation_samples: int = MAX_ELEVATION_SAMPLES
+    maximum_imagery_pixels: int = MAX_IMAGERY_PIXELS
 
     def __post_init__(self) -> None:
         try:

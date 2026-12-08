@@ -17,6 +17,7 @@ from ..catalog import (
     SelectionBundle,
     SelectionMode,
 )
+from ..core.planning import MAX_ELEVATION_SAMPLES, MAX_IMAGERY_PIXELS
 from ..core.roi import BBoxWGS84, RegionOfInterest
 from ..errors import JobFormatError
 
@@ -30,11 +31,11 @@ class AcquisitionJob:
     task_id: str
     import_id: str
     plan: AcquisitionPlan
-    maximum_elevation_samples: int = 16_777_216
+    maximum_elevation_samples: int = MAX_ELEVATION_SAMPLES
     region: RegionOfInterest | None = None
     manual_tile_rows: int | None = None
     manual_tile_columns: int | None = None
-    maximum_imagery_pixels: int = 67_108_864
+    maximum_imagery_pixels: int = MAX_IMAGERY_PIXELS
 
     def __post_init__(self) -> None:
         try:
@@ -143,7 +144,7 @@ class AcquisitionJob:
             task_id = payload["task_id"]
             import_id = payload["import_id"]
             maximum_samples = payload["maximum_elevation_samples"]
-            maximum_imagery_pixels = payload.get("maximum_imagery_pixels", 67_108_864)
+            maximum_imagery_pixels = payload.get("maximum_imagery_pixels", MAX_IMAGERY_PIXELS)
             raw_region = payload.get("roi_geometry_wgs84")
             region = (
                 None
