@@ -16,6 +16,7 @@ dependencies = [
   "zstandard>=0.23,<1",
   "pyproj>=3.7,<3.8",
   "Pillow>=12.3,<13",
+  "pyclipper==1.4.0",
 ]
 classifiers = [
   "Development Status :: 2 - Pre-Alpha",
@@ -41,7 +42,7 @@ oracle = [
 include = ["blender_terrain*"]
 
 [tool.setuptools.package-data]
-blender_terrain = ["assets/*.html", "assets/*.js", "assets/*.gtg", "assets/*.txt", "catalog/data/*.toml"]
+blender_terrain = ["assets/*.html", "assets/*.js", "assets/*.gtg", "assets/*.txt", "assets/*.gz", "catalog/data/*.toml"]
 
 [tool.ruff]
 line-length = 100

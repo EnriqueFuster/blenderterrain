@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -123,6 +125,16 @@ class RegionOfInterest:
         """Create a rectangular region from validated bounds."""
 
         return cls((PolygonWGS84(bounds.polygon_ring()),))
+
+    @property
+    def fingerprint(self) -> str:
+        """Identify the full geometry, including holes and disconnected parts."""
+        coordinates = [
+            [[[float(x), float(y)] for x, y in ring] for ring in polygon.coordinates()]
+            for polygon in self.polygons
+        ]
+        encoded = json.dumps(coordinates, separators=(",", ":"), allow_nan=False)
+        return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
     @property
     def bounds(self) -> BBoxWGS84:
@@ -296,8 +308,12 @@ def _point_in_ring(point: CoordinateWGS84, ring: LinearRingWGS84) -> bool:
 
 
 def _polygons_overlap(left: PolygonWGS84, right: PolygonWGS84) -> bool:
+    if any(_rings_intersect(a, b) for a in left.coordinates() for b in right.coordinates()):
+        return True
     return (
-        _rings_intersect(left.exterior, right.exterior)
-        or _point_in_ring(left.exterior[0], right.exterior)
-        or _point_in_ring(right.exterior[0], left.exterior)
+        _point_in_ring(left.exterior[0], right.exterior)
+        and not any(_point_in_ring(left.exterior[0], hole) for hole in right.holes)
+    ) or (
+        _point_in_ring(right.exterior[0], left.exterior)
+        and not any(_point_in_ring(right.exterior[0], hole) for hole in left.holes)
     )
