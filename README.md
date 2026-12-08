@@ -61,6 +61,9 @@ BlenderTerrain requires Blender 4.5 or later.
 4. Allow online access and configure a cache directory in the extension preferences.
 5. Open **3D View > Sidebar > Terrain**.
 
+Use **4. Downloaded Data → Open Dataset Folder** to access original downloads
+and intermediate rasters in that directory. The add-on reuses those files across jobs.
+
 **Spanish elevation downloads:** all eight IGN/CNIG elevation families use the official
 batch flow directly from Python. Java, a JDK, OpenWebStart and manual JNLP handling are
 not required. PNOA keeps its existing WMS mechanism. See the
@@ -103,7 +106,9 @@ Each object retains the information needed to reconstruct its displacement and t
 The initial base mesh is intentionally light. Increase viewport or render subdivision to reveal
 more of the prepared heightmap; levels beyond the source-grid requirement only interpolate
 existing samples. **Bake and Merge Terrain** applies evaluated geometry, preserves material
-assignments and removes the editable source tiles after confirmation.
+assignments and removes the editable source tiles after confirmation. It fixes imagery and
+seabed-mask coordinates per tile before merging, keeping the original image resolution
+and alignment without resampling textures into an atlas.
 
 ## Local data
 
