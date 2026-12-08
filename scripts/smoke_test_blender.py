@@ -217,7 +217,6 @@ def check_pyrenees_output_budget(extension):
     assert properties.selected_resolution == 0.5
     assert not properties.output_budget_message
     assert properties.job_state != "INVALID_DATA"
-    assert not json.loads(properties.unavailable_imagery_json)
     items = extension.blender_terrain.ui.properties._product_items(properties, bpy.context)
     assert all("search scope" not in item[1] and "to verify" not in item[1] for item in items)
     # Discovery and preparation preserve explicit spacing without a downgrade dialog.
@@ -572,10 +571,8 @@ def main() -> None:
         property_rna = type(properties).bl_rna.properties
         assert properties.bathymetry_mode == "GEBCO_2026"
         if _cycle == 0:
-            assert properties.show_acquisition_section
-            assert not properties.show_creation_section
-            assert not properties.show_imported_section
-            assert not properties.show_cache_section
+            closed = ["DEFAULT_CLOSED" in getattr(panel, "bl_options", set()) for panel in panels]
+            assert closed == [False, True, True, True]
         assert "Output pixel spacing" in property_rna["elevation_resolution"].description
         assert "Safety budget" in property_rna["resource_profile"].description
         assert "divided into Blender objects" in property_rna["tiling_mode"].description
@@ -747,15 +744,9 @@ def main() -> None:
             "SENTINEL2_L2A",
             "ESA_WORLDCOVER_S2_2021",
         } <= set(json.loads(properties.available_imagery_product_ids_json))
-        unavailable_imagery = json.loads(properties.unavailable_imagery_json)
-        assert {entry["name"] for entry in unavailable_imagery} == {
-            "Environment Agency Vertical Aerial Photography",
-            "NNRCMP Ortho-rectified Aerial Photography",
-        }
-        assert {entry["reason"] for entry in unavailable_imagery} == {
-            "ECW decoder unavailable",
-            "Provider account required",
-        }
+        assert not {
+            "GB_ENG_EA_VERTICAL_AERIAL", "GB_NNRCMP_ORTHO_AERIAL",
+        } & set(json.loads(properties.available_imagery_product_ids_json))
         assert properties.imagery_product == "SENTINEL2_L2A", properties.imagery_product
         assert properties.crs_summary == "EPSG:32630"
         sentinel_plan = job_controller._acquisition_plan_from_properties(
@@ -939,7 +930,6 @@ def check_local_imagery_formats(extension):
         )
         properties.elevation_source = "LOCAL"
         properties.local_elevation_path = str(elevation)
-        properties.use_local_imagery = False
         for suffix in (".png", ".jpg", ".tif", ".bmp", ".webp"):
             image = directory / ("imagery" + suffix)
             if suffix == ".tif":
@@ -1111,7 +1101,6 @@ def _smoke_terrain_operator(
             space.clip_end = 100.0
             space.region_3d.view_distance = 250_000.0
         assert bpy.ops.blender_terrain.create_terrain() == {"FINISHED"}
-        assert properties.show_imported_section
         assert all(math.isclose(space.clip_end, 1.0e12, rel_tol=1e-6) for space in view_spaces)
         terrain = bpy.data.objects["BT_12345678_Terrain_000"]
         assert bpy.context.view_layer.objects.active == terrain

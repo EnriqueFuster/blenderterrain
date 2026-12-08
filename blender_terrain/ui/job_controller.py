@@ -782,7 +782,6 @@ def _apply_result(active: _ActiveJob, properties: Any, result: dict[str, Any]) -
             ) / (1024 * 1024)
             properties.imagery_available = imagery_count > 0
             properties.delivery_ready = True
-            properties.show_creation_section = True
             properties.delivery_result_path = str(active.directory / "result.json")
             properties.delivery_summary = (
                 f"Prepared {elevation_count} elevation, {bathymetry_count} bathymetry, "

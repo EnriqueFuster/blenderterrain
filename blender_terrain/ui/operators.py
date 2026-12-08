@@ -9,7 +9,7 @@ from typing import ClassVar
 import bpy
 from bpy.props import StringProperty
 
-from ..catalog import DatasetKind, ProductRecord, discover_candidates, load_bundled_catalog
+from ..catalog import DatasetKind, discover_candidates, load_bundled_catalog
 from ..core import (
     RESOURCE_PROFILES,
     BBoxWGS84,
@@ -196,7 +196,6 @@ class BLENDERTERRAIN_OT_validate_roi(bpy.types.Operator):
         previous_validation_message = properties.validation_message
         properties.output_plan_ready = False
         properties.output_budget_message = ""
-        properties.suggested_elevation_resolution = 0.0
         try:
             local_inspection = None
             if properties.elevation_source == "LOCAL":
@@ -275,7 +274,6 @@ class BLENDERTERRAIN_OT_validate_roi(bpy.types.Operator):
                 properties.is_valid = True
                 properties.validation_message = "Area validated"
                 properties.output_budget_message = str(exc)
-                properties.suggested_elevation_resolution = exc.suggested_resolution or 0.0
                 if properties.job_state == "INVALID_DATA":
                     properties.job_state = ""
                     properties.job_message = ""
@@ -412,14 +410,6 @@ def _refresh_available_products(properties: object, bounds: BBoxWGS84 | RegionOf
         candidate.product.id
         for candidate in imagery_candidates.valid
     }
-    unavailable_imagery = [
-        {
-            "name": candidate.product.name,
-            "coverage": candidate.coverage.value,
-            "reason": _imagery_unavailable_reason(candidate.product),
-        }
-        for candidate in imagery_candidates.unavailable
-    ]
     current = properties.product
     current_imagery = properties.imagery_product
     product_manual = properties.product_is_manual or (
@@ -499,7 +489,6 @@ def _refresh_available_products(properties: object, bounds: BBoxWGS84 | RegionOf
         properties.available_product_ids_json = json.dumps(ordered_ids)
         properties.available_imagery_product_ids_json = json.dumps(sorted(imagery_ids))
         properties.candidate_roi_geometry_json = properties.roi_geometry_json
-        properties.unavailable_imagery_json = json.dumps(unavailable_imagery)
     finally:
         properties.internal_update = False
     invalid = [item for item in (properties.invalid_product_id,
@@ -509,14 +498,6 @@ def _refresh_available_products(properties: object, bounds: BBoxWGS84 | RegionOf
             f"Selected product(s) {', '.join(invalid)} are not eligible for this ROI. "
             "The selection was preserved; choose another source or verify its coverage"
         )
-
-
-def _imagery_unavailable_reason(product: ProductRecord) -> str:
-    if product.capabilities.requires_auth:
-        return "Provider account required"
-    if any("ECW" in limitation for limitation in product.coverage.limitations):
-        return "ECW decoder unavailable"
-    return "Provider integration unavailable"
 
 
 class BLENDERTERRAIN_OT_check_product_availability(bpy.types.Operator):
@@ -807,7 +788,6 @@ class BLENDERTERRAIN_OT_create_terrain(bpy.types.Operator):
             if context.workspace is not None:
                 context.workspace.status_text_set(text=None)
         properties.terrain_created = True
-        properties.show_imported_section = True
         properties.active_import_id = properties.import_id
         properties.imagery_packed = properties.pack_imagery and properties.imagery_available
         clip_summary = ""

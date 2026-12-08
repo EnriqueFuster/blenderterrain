@@ -337,7 +337,6 @@ def _invalidate_validation(properties: object, context: bpy.types.Context) -> No
     properties.is_valid = False
     properties.output_plan_ready = False
     properties.output_budget_message = ""
-    properties.suggested_elevation_resolution = 0.0
     properties.validation_message = (
         "Checking area and selected sources…" if has_roi_input(properties)
         else "Define an area of interest to begin"
@@ -348,7 +347,6 @@ def _invalidate_validation(properties: object, context: bpy.types.Context) -> No
     properties.discovery_summary = ""
     properties.discovery_ready = False
     properties.delivery_ready = False
-    properties.show_creation_section = False
     properties.delivery_summary = ""
     properties.delivery_result_path = ""
     properties.terrain_created = False
@@ -363,7 +361,6 @@ def _invalidate_validation(properties: object, context: bpy.types.Context) -> No
     properties.imagery_pixel_width = 0
     properties.imagery_pixel_height = 0
     properties.imagery_tile_count = 0
-    properties.unavailable_imagery_json = "[]"
 
 
 def _data_source_changed(properties: object, context: bpy.types.Context) -> None:
@@ -527,12 +524,6 @@ class BLENDERTERRAIN_ROIProperties(bpy.types.PropertyGroup):
         subtype="FILE_PATH",
         update=_invalidate_validation,
     )
-    use_local_imagery: BoolProperty(
-        name="Use Local Imagery",
-        description="Legacy saved setting; the image path now controls local imagery",
-        default=False,
-        options={"HIDDEN"},
-    )
     local_imagery_path: StringProperty(
         name="Image",
         description=(
@@ -541,15 +532,6 @@ class BLENDERTERRAIN_ROIProperties(bpy.types.PropertyGroup):
         ),
         subtype="FILE_PATH",
         update=_invalidate_validation,
-    )
-
-    data_settings_tab: EnumProperty(
-        name="Data Settings",
-        items=(
-            ("ELEVATION", "Elevation", "Configure terrain elevation data"),
-            ("IMAGERY", "Imagery", "Configure optional imagery"),
-        ),
-        default="ELEVATION",
     )
 
     roi_input_mode: EnumProperty(
@@ -652,7 +634,6 @@ class BLENDERTERRAIN_ROIProperties(bpy.types.PropertyGroup):
     candidate_diagnostics_json: StringProperty(default="{}", options={"HIDDEN"})
     candidate_roi_geometry_json: StringProperty(default="", options={"HIDDEN"})
     available_imagery_product_ids_json: StringProperty(default="[]", options={"HIDDEN"})
-    unavailable_imagery_json: StringProperty(default="[]", options={"HIDDEN"})
     product: EnumProperty(
         name="Elevation Product",
         items=_product_items,
@@ -672,7 +653,7 @@ class BLENDERTERRAIN_ROIProperties(bpy.types.PropertyGroup):
             ),
             (
                 "NATIVE", "Native — Source Resolution",
-                "Preserve source spacing; reject oversized jobs",
+                "Preserve source spacing using separate terrain tiles",
             ),
             *tuple(
                 (
@@ -762,10 +743,6 @@ class BLENDERTERRAIN_ROIProperties(bpy.types.PropertyGroup):
         items=_bathymetry_product_items,
         update=_invalidate_validation,
     )
-    show_acquisition_section: BoolProperty(default=True, options={"HIDDEN"})
-    show_creation_section: BoolProperty(default=False, options={"HIDDEN"})
-    show_imported_section: BoolProperty(default=False, options={"HIDDEN"})
-    show_cache_section: BoolProperty(default=False, options={"HIDDEN"})
     imagery_gsd: EnumProperty(
         name="Imagery GSD",
         items=(
@@ -786,9 +763,6 @@ class BLENDERTERRAIN_ROIProperties(bpy.types.PropertyGroup):
     is_valid: BoolProperty(default=False, options={"HIDDEN"})
     output_plan_ready: BoolProperty(default=False, options={"HIDDEN"})
     output_budget_message: StringProperty(default="", options={"HIDDEN"})
-    suggested_elevation_resolution: FloatProperty(default=0.0, options={"HIDDEN"})
-    show_elevation_settings: BoolProperty(default=False, options={"HIDDEN"})
-    show_imagery_settings: BoolProperty(default=False, options={"HIDDEN"})
     show_selected_data: BoolProperty(name="Selected Data", default=False)
     validation_message: StringProperty(
         default="Define an area of interest to begin", options={"HIDDEN"}
