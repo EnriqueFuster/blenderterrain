@@ -43,6 +43,8 @@ files = "Cache geospatial data and generated assets"
 
 [build]
 paths_exclude_pattern = [
+  "/AGENTS.md",
+  "/.agents/",
   "__pycache__/",
   "/.artifacts/",
   "/.cache/",

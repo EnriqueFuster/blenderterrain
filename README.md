@@ -25,6 +25,10 @@ textures outside Blender.
 - Optional seabed composition, image packing, GeoTIFF export and bake-and-merge.
 - Local elevation GeoTIFF and georeferenced local imagery workflows.
 
+Local imagery supports GeoTIFF with embedded georeferencing, or PNG, JPEG, TIFF,
+BMP and WebP with world-file and PRJ sidecars. Images must use square north-up
+pixels in the terrain's projected CRS and cover the elevation area.
+
 ## Data coverage
 
 BlenderTerrain displays products compatible with the selected ROI. National products and global
@@ -87,7 +91,8 @@ Start with a small ROI and **Auto** resolution. **Native** preserves the source 
 oversized requests are rejected rather than silently reduced. Automatic resolution fits
 the internal processing budget. Native high-resolution data over a
 large area can require millions of samples and substantial cache, RAM and GPU memory. Preflight
-rejects requests beyond the selected safety profile.
+rejects requests beyond the processing limits (Balanced for new scenes). Older saved
+scenes retain their resource profile; no additional profile control is required.
 
 ## Terrain output
 
