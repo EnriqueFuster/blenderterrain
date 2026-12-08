@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any
 from uuid import UUID
 
@@ -48,6 +48,14 @@ class AcquisitionJob:
             raise JobFormatError("Maximum imagery pixels must be positive")
         if self.region is not None and self.region.bounds != self.plan.request.roi:
             raise JobFormatError("ROI geometry bounds do not match the acquisition plan")
+        if self.region is None:
+            object.__setattr__(self, "region", self.plan.request.geometry)
+        if self.plan.request.region != self.region:
+            if self.plan.request.geometry != RegionOfInterest.from_bbox(self.plan.request.roi):
+                raise JobFormatError("Job and request ROI geometries differ")
+            object.__setattr__(self, "plan", replace(
+                self.plan, request=replace(self.plan.request, region=self.region)
+            ))
         manual_values = (self.manual_tile_rows, self.manual_tile_columns)
         if (manual_values[0] is None) != (manual_values[1] is None) or any(
             value is not None and not 1 <= value <= 64 for value in manual_values

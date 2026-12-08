@@ -33,6 +33,16 @@ def main() -> None:
         assert hasattr(bpy.types.Scene, "blender_terrain_roi")
         package_name = f"{module_name}.blender_terrain"
         catalog = importlib.import_module(f"{package_name}.catalog")
+        assert properties.output_plan_ready
+        assert properties.elevation_choice == properties.product
+        products = catalog.load_bundled_catalog()
+        properties.elevation_kind = "DSM"
+        assert products.product(properties.product).capabilities.kind.value == "dsm"
+        properties.elevation_kind = "DTM"
+        assert products.product(properties.product).capabilities.kind.value == "dtm"
+        properties.imagery_kind = "NONE"
+        assert properties.imagery_product == "NONE"
+        assert bpy.ops.blender_terrain.validate_roi() == {"FINISHED"}
         registry = importlib.import_module(f"{package_name}.providers.registry")
         osni = catalog.load_bundled_catalog().product("GB_NIR_OSNI_10M_DTM")
         assert osni.selectable
@@ -48,6 +58,14 @@ def main() -> None:
         ).forward(-3.18, 51.48)
         assert isclose(easting, 318153.2407, abs_tol=0.001)
         assert isclose(northing, 176331.9192, abs_tol=0.001)
+        pyclipper = importlib.import_module("pyclipper")
+        assert pyclipper.__version__ == "1.4.0"
+        clipper = pyclipper.Pyclipper()
+        clipper.AddPath([(0, 0), (4, 0), (4, 4), (0, 4)], pyclipper.PT_SUBJECT, True)
+        clipper.AddPath([(2, 0), (6, 0), (6, 4), (2, 4)], pyclipper.PT_CLIP, True)
+        intersection = clipper.Execute(pyclipper.CT_INTERSECTION)
+        assert sum(abs(pyclipper.Area(path)) for path in intersection) == 8
+        assert "shapely" not in sys.modules
     finally:
         if registered_here:
             extension.unregister()

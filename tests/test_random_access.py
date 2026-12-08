@@ -89,6 +89,59 @@ def test_reads_across_cached_http_blocks(tmp_path: Path) -> None:
     assert opener.calls == [(0, 15), (16, 31)]
 
 
+def test_batches_adjacent_ranges_and_reuses_cached_bytes(tmp_path: Path) -> None:
+    payload = bytes(range(256)) * 1024
+    opener = BytesRangeOpener(payload)
+    reader = HttpRangeReader(
+        "https://data.example.test/global.tif", tmp_path,
+        allowed_hosts=frozenset({"data.example.test"}),
+        maximum_source_bytes=len(payload), block_bytes=16_384, opener=opener,
+    )
+
+    assert reader.read(0, len(payload)) == payload
+    # One header block and one contiguous transfer, rather than sixteen requests.
+    assert sorted(opener.calls) == [(0, 16_383), (16_384, len(payload) - 1)]
+    calls = len(opener.calls)
+    assert reader.read(8_000, 90_000) == payload[8_000:98_000]
+    assert len(opener.calls) == calls
+
+
+def test_range_batches_are_bounded_and_do_not_redownload_cached_gaps(tmp_path: Path) -> None:
+    payload = bytes(range(256)) * 12_288
+    opener = BytesRangeOpener(payload)
+    reader = HttpRangeReader(
+        "https://data.example.test/global.tif", tmp_path,
+        allowed_hosts=frozenset({"data.example.test"}),
+        maximum_source_bytes=len(payload), opener=opener,
+    )
+    assert reader.read(1_048_576, 65_536) == payload[1_048_576:1_114_112]
+    opener.calls.clear()
+
+    assert reader.read(0, len(payload)) == payload
+    assert all(end - start + 1 <= 1_048_576 for start, end in opener.calls)
+    assert all(end < 1_048_576 or start >= 1_114_112 for start, end in opener.calls)
+    assert len(opener.calls) == 3
+
+
+def test_rejects_truncated_batched_transfer_before_caching_it(tmp_path: Path) -> None:
+    class TruncatedOpener(BytesRangeOpener):
+        def open(self, request: Request, timeout: float) -> RangeResponse:
+            response = super().open(request, timeout)
+            if len(self.calls) > 1:
+                return RangeResponse(response.getvalue()[:-1], self.calls[-1][0], len(self.payload))
+            return response
+
+    reader = HttpRangeReader(
+        "https://data.example.test/global.tif", tmp_path,
+        allowed_hosts=frozenset({"data.example.test"}),
+        maximum_source_bytes=1000, block_bytes=16,
+        opener=TruncatedOpener(bytes(range(100))),
+    )
+    with pytest.raises(DownloadIntegrityError, match="invalid byte range"):
+        reader.read(0, 100)
+    assert len(list(tmp_path.rglob("*.bin"))) == 1
+
+
 def test_stable_cache_key_reuses_blocks_across_signed_urls(tmp_path: Path) -> None:
     payload = bytes(range(32))
     first_opener = BytesRangeOpener(payload)

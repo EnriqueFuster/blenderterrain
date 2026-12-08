@@ -57,11 +57,15 @@ class DiscoverySelectionTests(unittest.TestCase):
         with self.assertRaises(CatalogContractChanged):
             select_catalog_items(self.plan, catalog)
 
-    def test_reports_no_native_coverage(self) -> None:
+    def test_incompatible_files_do_not_prove_absent_coverage(self) -> None:
         catalog = CatalogPage(1, (item("MDT02-WGS84-0722.TIF", "1"),))
 
-        with self.assertRaises(NoCoverageError):
+        with self.assertRaises(CatalogContractChanged):
             select_catalog_items(self.plan, catalog)
+
+    def test_absence_message_identifies_the_exact_product(self) -> None:
+        with self.assertRaisesRegex(NoCoverageError, "MDT02.*no files published"):
+            select_catalog_items(self.plan, CatalogPage(0, ()))
 
     def test_reports_unknown_download_size(self) -> None:
         catalog = CatalogPage(

@@ -14,16 +14,15 @@ from .ui.operators import (
     BLENDERTERRAIN_OT_bake_and_merge_terrain,
     BLENDERTERRAIN_OT_cancel_discovery,
     BLENDERTERRAIN_OT_check_product_availability,
-    BLENDERTERRAIN_OT_clear_cache,
     BLENDERTERRAIN_OT_copy_bbox,
     BLENDERTERRAIN_OT_create_terrain,
     BLENDERTERRAIN_OT_discover_sources,
     BLENDERTERRAIN_OT_download_data,
     BLENDERTERRAIN_OT_export_prepared_rasters,
+    BLENDERTERRAIN_OT_open_data_folder,
     BLENDERTERRAIN_OT_open_roi_map,
     BLENDERTERRAIN_OT_pack_imagery,
     BLENDERTERRAIN_OT_paste_bbox,
-    BLENDERTERRAIN_OT_refresh_cache,
     BLENDERTERRAIN_OT_restore_selected_settings,
     BLENDERTERRAIN_OT_retry_job,
     BLENDERTERRAIN_OT_select_import_objects,
@@ -32,8 +31,8 @@ from .ui.operators import (
     shutdown_map_selector,
 )
 from .ui.panels import (
-    BLENDERTERRAIN_PT_cache,
     BLENDERTERRAIN_PT_creation,
+    BLENDERTERRAIN_PT_downloaded_data,
     BLENDERTERRAIN_PT_imported,
     BLENDERTERRAIN_PT_main,
 )
@@ -43,8 +42,7 @@ from .ui.properties import BLENDERTERRAIN_ROIProperties
 _CLASSES: Sequence[type] = (
     BLENDERTERRAIN_AddonPreferences,
     BLENDERTERRAIN_ROIProperties,
-    BLENDERTERRAIN_OT_refresh_cache,
-    BLENDERTERRAIN_OT_clear_cache,
+    BLENDERTERRAIN_OT_open_data_folder,
     BLENDERTERRAIN_OT_retry_job,
     BLENDERTERRAIN_OT_update_bbox_from_center,
     BLENDERTERRAIN_OT_copy_bbox,
@@ -66,7 +64,7 @@ _CLASSES: Sequence[type] = (
     BLENDERTERRAIN_PT_main,
     BLENDERTERRAIN_PT_creation,
     BLENDERTERRAIN_PT_imported,
-    BLENDERTERRAIN_PT_cache,
+    BLENDERTERRAIN_PT_downloaded_data,
 )
 
 

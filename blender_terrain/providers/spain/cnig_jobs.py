@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from ...catalog import load_bundled_catalog
@@ -61,7 +61,11 @@ def run_cnig_discovery_job(
         job = read_discovery_job(job_path)
         if job.local_elevation_paths:
             raise JobFormatError("CNIG discovery cannot process local elevation paths")
-        plan = create_cnig_import_plan(job)
+        # Discovery needs source identity and work areas, not a renderable mesh budget.
+        plan = create_cnig_import_plan(replace(
+            job, elevation_resolution_metres=None, use_imagery=False,
+            imagery_gsd_metres=None, manual_tile_rows=None, manual_tile_columns=None,
+        ))
         emit(JobState.DISCOVERING, 0.25, "Discovering CNIG elevation sources")
         discovery = discover_sources(plan, provider_factory())
         check_cancelled()

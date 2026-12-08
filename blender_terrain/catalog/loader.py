@@ -122,7 +122,10 @@ def _product(value: object, source: str) -> ProductRecord:
             f"wcs in {source}",
             {"nodata", "output_crs_epsg", "subsetting_crs_epsg"},
         )
-    _exact_keys(coverage, {"bounds", "requires_discovery", "limitations"}, f"coverage in {source}")
+    _exact_keys(
+        coverage, {"bounds", "requires_discovery", "limitations"}, f"coverage in {source}",
+        {"search_territories", "envelope_verified"},
+    )
     _exact_keys(
         license_policy,
         {
@@ -164,6 +167,13 @@ def _product(value: object, source: str) -> ProductRecord:
             bounds=tuple(_bounds(item, source) for item in _array(coverage, "bounds")),
             requires_discovery=_boolean(coverage, "requires_discovery"),
             limitations=_strings(coverage, "limitations"),
+            search_territories=(
+                _strings(coverage, "search_territories") if "search_territories" in coverage else ()
+            ),
+            envelope_verified=(
+                _boolean(coverage, "envelope_verified")
+                if "envelope_verified" in coverage else False
+            ),
         ),
         license=LicensePolicy(
             identifier=_string(license_policy, "identifier"),

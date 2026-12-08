@@ -11,6 +11,107 @@ Resolution means nominal grid spacing, not guaranteed horizontal or vertical acc
   broader field validation.
 - **Researched:** recorded for possible future integration and never offered as a candidate.
 
+## Offline territorial reference (coverage work in progress)
+
+The bundled `assets/world_territories.geojson.gz` is derived from Natural Earth
+Admin 0 Countries 1:10m v5.1.2, public domain, using default de facto boundaries.
+It is a generalized administrative hint, not a product footprint or an assertion
+of legal boundaries. Products with `search_territories` now use intersection with
+the complete ROI polygon, including holes and separate components, to limit the
+ordinary selector. A foreign search scope is hidden but remains **unknown** in
+diagnostics; administrative boundaries do not prove that product data is absent.
+Verified product footprints can override this hint, including cross-border data.
+
+The source and SHA-256 are pinned in `scripts/prepare_world_territories.py` and the
+adjacent license file. Preparation runs outside Blender with Shapely 2.2.0:
+
+```powershell
+# Repository root; use an isolated preparation environment with Shapely 2.2.0.
+python scripts/prepare_world_territories.py SOURCE.geojson blender_terrain/assets/world_territories.geojson.gz
+```
+
+Download `SOURCE.geojson` from the exact URL recorded in that script. A checksum
+mismatch fails preparation. No simplification is applied (0 m tolerance); all
+4,274 polygon components and 20 holes are retained. The source's invalid Egypt
+geometry is repaired using `make_valid`. The prepared map contains 258 features
+and 548,472 vertices: 12,612,650 raw bytes, 4,523,401 gzip bytes. Its loader bypasses
+the expensive user-ring validation because preparation has already validated it.
+Measured locally: 0.238 s cold load and 0.278 ms per point lookup (100 warm queries).
+Point lookup is diagnostic only; it must not replace polygon intersection for a ROI.
+Shapely is not required by the add-on or added to runtime dependencies.
+
+Pyclipper 1.4.0 (MIT) performs polygon intersection, difference and union, wrapping
+Clipper 6.4.2 (Boost
+Software License 1.0). Both notices are bundled in `assets/pyclipper-license.txt`.
+The extension includes nine verified wheels: CPython 3.11/3.12/3.13 for Windows
+x64, Linux x64 and macOS universal2 (Intel/ARM). They add 4,047,313 bytes before
+ZIP compression. Blender installs the appropriate wheel with the extension;
+users do not need a compiler or a separate installation. The Python package
+declares the same pinned version. Native Linux/macOS execution needs platform
+validation even though matching wheels are provided.
+
+Coordinates are quantized to 1e-9 degrees for integer clipping. This is not a
+metre-based buffer or geometry simplification. Coverage classification uses polygon
+difference; approximate physical coverage percentages use geodesic areas. Separate
+components must represent regions crossing the antimeridian.
+
+Coverage evidence records its product, geometry, source, version, date, license,
+investigated scope and whether that investigation was exhaustive. Missing or
+uncertain evidence is **unknown**. A file index does not establish valid pixels;
+complete or partial data coverage requires valid-data evidence for the entire ROI.
+Only a declared `envelope_verified` domain or exhaustive evidence can establish
+absence. Current administrative masks are search hints; provider job adapters for
+verified footprints, precise official border extensions, and multi-product terrain
+mosaics remain pending.
+
+The UI caches assessments and diagnostics for the full ROI geometry without network
+requests from selectors. A manually selected product remains selected after moving
+the ROI. If ineligible, it is marked and blocks acquisition until the user changes
+it. An explicit choice of no imagery is also preserved. Automatic recommendations
+apply only while the user has not selected a product explicitly.
+
+The acquisition UI separates elevation type (DTM/DSM) and imagery type (aerial,
+satellite, none) from source selection. These presentation controls delegate to
+the existing persisted product IDs. Selecting a global satellite alternative from
+the aerial view explicitly changes the imagery type. Provider limitations and
+spatial search internals are not shown as a list of unavailable imagery. Selected
+source metadata is grouped under **Selected Data**, collapsed by default, with separate elevation,
+imagery and marine sections. Each source lists provider, edition, license and
+source/output spacing. Imagery dimensions and tile counts are planning estimates.
+A separate memory section distinguishes elevation raster buffers from total
+decoded textures; neither is advertised as peak RAM, actual VRAM, or download size.
+The former **Sources and Coverage** disclosure has been removed.
+
+Remote COG reads combine adjacent missing cache blocks into requests of at most
+1 MiB (or one configured block if larger), with at most four concurrent requests.
+Cached reads run without creating worker threads. These changes preserve source
+bytes, integrity checks and the existing cache format. Texture preparation skips
+nonintersecting sources in the output CRS and stops searching once a block is fully
+covered, preserving source priority, NoData handling and output resolution.
+
+An output budget warning does not invalidate an online ROI or prevent source
+discovery. Once sources are found, **Download and Prepare** remains available.
+Native and explicit output spacings are preserved even when their total cell or
+pixel counts exceed the Auto budgets. Terrain stays split into objects of at most
+512 x 512 cells; texture requests stay at most 4096 x 4096 pixels and also respect
+the per-texture pixel budget. More tiles are generated instead of lowering detail.
+The removed adjustment dialog no longer switches either layer to Auto. Only an
+explicit user choice of Auto permits a coarser output to fit its aggregate budget.
+The UI reports the larger total working set: splitting textures bounds processing
+per file, but does not reduce total disk use or Blender scene/GPU memory. Elevation
+processing still retains its output arrays until they are written. Requests above
+16,384 terrain objects or texture tiles require separate jobs to avoid unbounded
+planning and scene growth; they are never silently resampled. Manual object layouts
+must still respect the existing 512-cell dimension limit.
+CNIG source discovery uses a lightweight planning grid without changing the saved
+product, requested output resolution, or imagery settings. Background results are
+discarded when the full geometry or request settings have changed.
+
+This is the first UI/discovery block of the revised cross-border design. The new
+multi-source selection, resolution-pair alternatives, vertical compatibility checks,
+explicit global fallback and end-to-end N-source mosaics are not implemented yet.
+No mosaic is exposed as executable based only on administrative hints.
+
 ## Spain — IGN/CNIG and PNOA
 
 Broad envelopes cover mainland Spain, Balearic Islands, Ceuta, Melilla and Canary Islands, but

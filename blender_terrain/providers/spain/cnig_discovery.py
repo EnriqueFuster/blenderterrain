@@ -43,7 +43,15 @@ def select_catalog_items(plan: ImportPlan, catalog: CnigCatalogPage) -> CnigDisc
         seen_ids.add(item.sequential_id)
         selected.append(item)
     if not selected:
-        raise NoCoverageError("CNIG catalog returned no native UTM elevation files for the ROI")
+        if catalog.total_items == 0 and not catalog.items:
+            raise NoCoverageError(
+                f"{plan.product}: no files published in the CNIG catalog for this area. "
+                "Other elevation products may cover it; choose another source explicitly."
+            )
+        raise CatalogContractChanged(
+            f"{plan.product}: CNIG returned {len(catalog.items)} file(s), but none matches "
+            "the required native UTM variant. Coverage has not been determined."
+        )
     selected.sort(key=lambda item: (item.native_utm_zone or 0, item.filename, item.sequential_id))
     return CnigDiscoveryResult(
         items=tuple(selected),

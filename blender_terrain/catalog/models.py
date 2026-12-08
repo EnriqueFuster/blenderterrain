@@ -76,6 +76,8 @@ class Coverage:
     bounds: tuple[BBoxWGS84, ...]
     requires_discovery: bool
     limitations: tuple[str, ...] = ()
+    search_territories: tuple[str, ...] = ()
+    envelope_verified: bool = False
 
     def match(self, roi: BBoxWGS84) -> CoverageMatch:
         """Classify bbox overlap without claiming detail absent from the catalog."""
