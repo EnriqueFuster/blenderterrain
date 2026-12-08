@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import tomllib
 from email.message import Message
 from io import BytesIO
 from pathlib import Path
 from urllib.error import HTTPError, URLError
+from urllib.request import Request
 
 import pytest
 
@@ -11,6 +13,24 @@ from blender_terrain.errors import DownloadIntegrityError, JobCancelled, NoCover
 from blender_terrain.io.http_download import download_public_tiff
 
 TIFF = b"II*\x00\x08\x00\x00\x00\x00"
+
+
+def test_download_identifies_the_current_addon_version(tmp_path: Path) -> None:
+    with (Path(__file__).parents[1] / "pyproject.toml").open("rb") as stream:
+        version = tomllib.load(stream)["project"]["version"]
+
+    class IdentifiedOpener:
+        def open(self, request: Request, timeout: float) -> Response:
+            assert request.get_header("User-agent") == (
+                f"BlenderTerrain/{version} (+https://github.com/EnriqueFuster/blenderterrain)"
+            )
+            return Response(TIFF)
+
+    result = download_public_tiff(
+        "https://example.test/source.tif", tmp_path, "source.tif",
+        maximum_bytes=100, opener=IdentifiedOpener(),
+    )
+    assert result.path.read_bytes() == TIFF
 
 
 @pytest.mark.parametrize("cancel_first", [False, True])

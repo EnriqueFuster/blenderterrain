@@ -21,6 +21,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ...errors import DownloadIntegrityError, JobCancelled, ProviderUnavailableError
+from ...io import HTTP_USER_AGENT
 from ...models import ProjectedBounds
 
 BASE_URL = "https://download.gebco.net/api/"
@@ -143,7 +144,7 @@ def _request(route: str, *, data: dict[str, Any] | None = None, maximum_bytes: i
     request = Request(
         BASE_URL + route,
         data=None if data is None else json.dumps(data).encode("utf-8"),
-        headers={"User-Agent": "BlenderTerrain", "Content-Type": "application/json"},
+        headers={"User-Agent": HTTP_USER_AGENT, "Content-Type": "application/json"},
     )
     try:
         with urlopen(request, timeout=30) as response:

@@ -35,6 +35,7 @@ from ...errors import (
     RasterFormatError,
     UserInputError,
 )
+from ...io import HTTP_USER_AGENT
 from ...io.atomic import finalize_part
 from ...io.bigtiff_tiles import BigTiffFloatTileReader, open_float_tile_reader
 from ...io.imagery_window import imagery_window_is_valid, write_imagery_window
@@ -235,7 +236,7 @@ class Sentinel2CatalogClient:
             STAC_SEARCH_URL,
             data=sentinel2_search_body(roi, start, end, maximum_cloud_percent, limit=limit),
             headers={
-                "User-Agent": "BlenderTerrain/0.5",
+                "User-Agent": HTTP_USER_AGENT,
                 "Content-Type": "application/json",
                 "Accept": "application/geo+json,application/json",
             },

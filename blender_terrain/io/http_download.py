@@ -19,6 +19,7 @@ from ..errors import (
     NoCoverageError,
     ProviderUnavailableError,
 )
+from . import HTTP_USER_AGENT
 from .atomic import finalize_part, safe_destination
 from .tiff_validation import validate_tiff_header
 
@@ -146,7 +147,7 @@ def _download_once(
 ) -> int:
     request = Request(
         url,
-        headers={"User-Agent": "BlenderTerrain/0.4", "Accept": "image/tiff"},
+        headers={"User-Agent": HTTP_USER_AGENT, "Accept": "image/tiff"},
     )
     try:
         with opener.open(request, timeout=timeout_seconds) as response:

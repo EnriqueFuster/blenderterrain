@@ -16,6 +16,7 @@ from ..errors import (
     JobCancelled,
     ProviderUnavailableError,
 )
+from . import HTTP_USER_AGENT
 from .atomic import finalize_part, safe_destination
 
 RETRYABLE_HTTP_STATUS = {408, 429, 500, 502, 503, 504}
@@ -123,7 +124,7 @@ def _download_once(
 ) -> None:
     request = Request(
         url,
-        headers={"User-Agent": "BlenderTerrain/0.5", "Accept": accept},
+        headers={"User-Agent": HTTP_USER_AGENT, "Accept": accept},
     )
     try:
         with opener.open(request, timeout=timeout_seconds) as response:

@@ -36,6 +36,7 @@ from ...errors import (
     ProviderContractChanged,
     ProviderUnavailableError,
 )
+from ...io import HTTP_USER_AGENT
 from ...io.atomic import finalize_part, safe_destination
 from ...io.bil32 import (
     Bil32Metadata,
@@ -135,7 +136,7 @@ class GeopfWMSClient:
         )
         request = Request(
             f"{self.product.endpoint}?{query}",
-            headers={"User-Agent": "BlenderTerrain/0.5"},
+            headers={"User-Agent": HTTP_USER_AGENT},
         )
         body, content_type = self._read_bounded(request, CAPABILITIES_MAXIMUM_BYTES)
         if content_type not in {"application/xml", "text/xml"}:

@@ -39,6 +39,7 @@ from ...errors import (
     ProviderUnavailableError,
     RasterFormatError,
 )
+from ...io import HTTP_USER_AGENT
 from ...io.atomic import finalize_part
 from ...io.bigtiff_tiles import BigTiffFloatTileReader, open_float_tile_reader
 from ...io.elevation_window import elevation_window_is_valid, write_elevation_window
@@ -188,7 +189,7 @@ class SwisstopoCatalogClient:
             request = Request(
                 url,
                 headers={
-                    "User-Agent": "BlenderTerrain/0.5 (+https://github.com/EnriqueFuster/blenderterrain)",
+                    "User-Agent": HTTP_USER_AGENT,
                     "Accept": "application/geo+json,application/json",
                 },
             )

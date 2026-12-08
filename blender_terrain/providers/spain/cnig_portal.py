@@ -20,6 +20,7 @@ from ...errors import (
     DownloadIntegrityError,
     ProviderUnavailableError,
 )
+from ...io import HTTP_USER_AGENT
 from ...io.atomic import (
     finalize_part,
     normalized_server_filename,
@@ -30,7 +31,7 @@ from .cnig_html import parse_catalog_page, parse_product_page
 from .cnig_models import CnigCatalogItem, CnigCatalogPage, CnigProduct, CnigProductPage
 
 BASE_URL = "https://centrodedescargas.cnig.es/CentroDescargas/"
-USER_AGENT = "BlenderTerrain/0.3.0 (+https://github.com/EnriqueFuster/blenderterrain)"
+USER_AGENT = HTTP_USER_AGENT
 
 
 

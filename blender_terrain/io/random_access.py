@@ -15,6 +15,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import uuid4
 
 from ..errors import DownloadIntegrityError, NoCoverageError, ProviderUnavailableError
+from . import HTTP_USER_AGENT
 from .atomic import finalize_part
 
 _CONTENT_RANGE = re.compile(r"bytes (\d+)-(\d+)/(\d+)")
@@ -185,7 +186,7 @@ class HttpRangeReader:
         request = Request(
             self.url,
             headers={
-                "User-Agent": "BlenderTerrain/0.4",
+                "User-Agent": HTTP_USER_AGENT,
                 "Range": f"bytes={offset}-{offset + length - 1}",
                 "Accept-Encoding": "identity",
             },

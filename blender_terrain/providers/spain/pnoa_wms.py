@@ -14,6 +14,7 @@ from ...errors import (
     ProviderContractChanged,
     ProviderUnavailableError,
 )
+from ...io import HTTP_USER_AGENT
 from ...io.atomic import finalize_part, safe_destination
 from ...io.png_validation import validate_png
 from ...io.wms_capabilities import WMSCapabilities, parse_wms_capabilities
@@ -21,7 +22,7 @@ from ...models import ProjectedBounds
 
 WMS_URL = "https://www.ign.es/wms-inspire/pnoa-ma"
 PNOA_LAYER = "OI.OrthoimageCoverage"
-USER_AGENT = "BlenderTerrain/0.3.0 (+https://github.com/EnriqueFuster/blenderterrain)"
+USER_AGENT = HTTP_USER_AGENT
 CAPABILITIES_MAXIMUM_BYTES = 1_048_576
 CONTROL_TESTED_EPSGS = frozenset({25828, 25829, 25830, 25831})
 DownloadProgress = Callable[[int, int | None], None]

@@ -30,6 +30,7 @@ from ...errors import (
     ProviderUnavailableError,
     RasterFormatError,
 )
+from ...io import HTTP_USER_AGENT
 from ...io.elevation_window import elevation_window_is_valid, write_elevation_window
 from ...models import ProjectedBounds
 from .gebco_download import TID_CODES, download_subset
@@ -292,7 +293,7 @@ def _fetch(url: str, maximum_bytes: int) -> bytes:
     parsed = urlsplit(url)
     if parsed.scheme != "https" or parsed.hostname != "dap.ceda.ac.uk":
         raise ValueError("GEBCO URL must use the configured CEDA HTTPS host")
-    request = Request(url, headers={"User-Agent": "BlenderTerrain/0.4"})
+    request = Request(url, headers={"User-Agent": HTTP_USER_AGENT})
     last_error: Exception | None = None
     for attempt in range(3):
         try:

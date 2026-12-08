@@ -28,6 +28,7 @@ from ...core.acquisition import AcquiredRasterLayer
 from ...core.delivery import TransferProgress
 from ...core.roi import BBoxWGS84
 from ...errors import JobCancelled, NoCoverageError, ProviderUnavailableError, RasterFormatError
+from ...io import HTTP_USER_AGENT
 from ...io.elevation_window import elevation_window_is_valid, write_elevation_window
 from ...io.random_access import HttpRangeReader, RandomAccessIO
 from ...models import ProjectedBounds
@@ -386,7 +387,7 @@ def _resolve_resource_url(resource_url: str, opener: Any | None = None) -> str:
     request = Request(
         resource_url,
         headers={
-            "User-Agent": "BlenderTerrain/0.5",
+            "User-Agent": HTTP_USER_AGENT,
             "Referer": "https://www.opendatani.gov.uk/",
             "Range": "bytes=0-0",
         },
