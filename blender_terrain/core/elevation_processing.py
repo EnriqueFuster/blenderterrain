@@ -448,29 +448,6 @@ def _bilinear_resample(
     )
 
 
-def _sample_grid(
-    source: NDArray[np.float32],
-    source_west: float,
-    source_north: float,
-    source_resolution: float,
-    target_bounds: ProjectedBounds,
-    target_rows: int,
-    target_columns: int,
-    nodata: float,
-    sampling: Literal["bilinear", "nearest"],
-) -> NDArray[np.float32]:
-    target_x = np.linspace(
-        target_bounds.west, target_bounds.east, target_columns, dtype=np.float64
-    )
-    target_y = np.linspace(
-        target_bounds.north, target_bounds.south, target_rows, dtype=np.float64
-    )
-    x, y = np.meshgrid(target_x, target_y)
-    return _sample_coordinates(
-        source, source_west, source_north, source_resolution, x, y, nodata, sampling
-    )
-
-
 def _sample_coordinates(
     source: NDArray[np.float32],
     source_west: float,

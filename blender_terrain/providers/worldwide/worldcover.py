@@ -15,7 +15,7 @@ from numpy.typing import NDArray
 from ...catalog.models import DatasetKind
 from ...catalog.selection import LayerRequest, ProductSelection
 from ...core.acquisition import AcquiredRasterLayer
-from ...core.delivery import TransferProgress
+from ...core.delivery import TransferProgress, report_imagery_file
 from ...core.imagery_processing import ProcessedImageryTile, process_imagery_windows
 from ...core.planning import ImportPlan
 from ...core.roi import BBoxWGS84
@@ -105,7 +105,7 @@ class WorldCoverAcquirer:
         cached_paths = _cached_windows(target)
         if cached_paths:
             for index, path in enumerate(cached_paths, start=1):
-                _report(progress_callback, index, len(cached_paths), path, True)
+                report_imagery_file(progress_callback, index, len(cached_paths), path, True)
             return AcquiredRasterLayer(
                 PROVIDER_ID,
                 PRODUCT_ID,
@@ -142,7 +142,7 @@ class WorldCoverAcquirer:
             if imagery_window_is_valid(path):
                 paths.append(path)
                 cached_count += 1
-                _report(progress_callback, index, len(windows), path, True)
+                report_imagery_file(progress_callback, index, len(windows), path, True)
                 continue
             path.unlink(missing_ok=True)
             path.with_suffix(path.suffix + ".json").unlink(missing_ok=True)
@@ -153,7 +153,7 @@ class WorldCoverAcquirer:
                 raise RasterFormatError("WorldCover reader exceeded the window pixel limit")
             write_imagery_window(path, data, exact_bounds, reader.nodata, BANDS)
             paths.append(path)
-            _report(progress_callback, index, len(windows), path, False)
+            report_imagery_file(progress_callback, index, len(windows), path, False)
         _write_window_index(target, tuple(paths))
         return AcquiredRasterLayer(
             PROVIDER_ID, PRODUCT_ID, DatasetKind.IMAGERY, tuple(paths), cached_count
@@ -225,25 +225,3 @@ def _tiles(roi: BBoxWGS84) -> tuple[tuple[str, ProjectedBounds, str], ...]:
             url = f"{BASE_URL}/{name[:3]}/ESA_WorldCover_10m_2021_v200_{name}_S2RGBNIR.tif"
             tiles.append((name, bounds, url))
     return tuple(tiles)
-
-
-def _report(
-    callback: Callable[[TransferProgress], None] | None,
-    completed: int,
-    total: int,
-    path: Path,
-    cached: bool,
-) -> None:
-    if callback is not None:
-        size = path.stat().st_size if path.is_file() else 0
-        callback(
-            TransferProgress(
-                DatasetKind.IMAGERY.value,
-                completed - 1,
-                total,
-                path.name,
-                size,
-                size if cached else None,
-                cached,
-            )
-        )

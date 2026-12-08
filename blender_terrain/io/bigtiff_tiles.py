@@ -20,7 +20,6 @@ from typing import Any, Final
 import numpy as np
 from numpy.typing import NDArray
 
-from ..core.crs import canonical_xy_epsg
 from ..errors import RasterFormatError
 from ..models import ProjectedBounds
 from .random_access import LocalRandomAccessReader, RandomAccessReader
@@ -587,6 +586,11 @@ def _parse_gdal_scale_offset(tags: dict[int, TagValue]) -> tuple[float, float]:
     return scale, offset
 
 
+def georeference_from_tags(tags: dict[int, TagValue]) -> GeoReference:
+    """Decode GeoTIFF positioning independently from strip or tile storage."""
+    return _parse_georeference(tags)
+
+
 def _parse_georeference(tags: dict[int, TagValue]) -> GeoReference:
     keys = _parse_geo_keys(tags)
     model_type = keys.get(_GT_MODEL_TYPE)
@@ -599,6 +603,9 @@ def _parse_georeference(tags: dict[int, TagValue]) -> GeoReference:
     declared_epsg = keys.get(crs_key)
     if declared_epsg is None or declared_epsg == 32767:
         raise RasterFormatError("GeoTIFF has no directly encoded projected EPSG code")
+    # Delay the domain import so standalone I/O imports do not cycle through core.
+    from ..core.crs import canonical_xy_epsg
+
     epsg = canonical_xy_epsg(declared_epsg)
 
     origin_x, origin_y, pixel_width, pixel_height = _parse_affine_transform(tags)

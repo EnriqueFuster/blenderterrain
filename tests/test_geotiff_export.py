@@ -4,12 +4,51 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from blender_terrain.core import export_prepared_rasters
 from blender_terrain.io.bigtiff_tiles import BigTiffFloatTileReader
 from blender_terrain.io.geotiff import write_geotiff
 from blender_terrain.io.png_validation import write_rgb_png
 from blender_terrain.models import ProjectedBounds
+
+
+@pytest.mark.parametrize("epsg", [4087, 4326, 25830])
+@pytest.mark.parametrize("pixel_is_point", [False, True])
+def test_geokeys_follow_crs_metadata(tmp_path, epsg, pixel_is_point):
+    rasterio = pytest.importorskip("rasterio")
+    tifffile = pytest.importorskip("tifffile")
+    from pyproj import CRS
+
+    path = tmp_path / "crs.tif"
+    data = np.array([[1, 2], [3, -9999]], dtype=np.float32)
+    write_geotiff(
+        path, data, ProjectedBounds(10, 20, 12, 22, epsg),
+        nodata=-9999, pixel_is_point=pixel_is_point,
+    )
+    with tifffile.TiffFile(path) as reader:
+        assert reader.geotiff_metadata["GTModelTypeGeoKey"] == (
+            2 if CRS.from_epsg(epsg).is_geographic else 1
+        )
+    with rasterio.open(path) as reader:
+        assert reader.crs.to_epsg() == epsg
+        assert reader.crs.is_geographic == CRS.from_epsg(epsg).is_geographic
+        spacing = 2 if pixel_is_point else 1
+        assert reader.transform.a == spacing and reader.transform.e == -spacing
+        assert reader.transform.c == (9 if pixel_is_point else 10)
+        assert reader.transform.f == (23 if pixel_is_point else 22)
+        assert reader.nodata == -9999
+        assert reader.tags()["AREA_OR_POINT"] == ("Point" if pixel_is_point else "Area")
+        np.testing.assert_array_equal(reader.read(1), data)
+
+
+def test_rejects_geocentric_crs_without_leaving_output(tmp_path):
+    from blender_terrain.errors import RasterFormatError
+
+    path = tmp_path / "geocentric.tif"
+    with pytest.raises(RasterFormatError, match="two-dimensional"):
+        write_geotiff(path, np.ones((2, 2), dtype=np.float32), ProjectedBounds(0, 0, 2, 2, 4978))
+    assert not list(tmp_path.iterdir())
 
 
 def test_writes_float_point_grid_with_epsg_and_nodata(tmp_path: Path) -> None:

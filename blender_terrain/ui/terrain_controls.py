@@ -15,6 +15,7 @@ from ..core import (
 )
 from ..errors import UserInputError
 from .terrain_builder import (
+    collection_for_import,
     ensure_smooth_by_angle_modifier,
     get_smooth_angle,
     set_smooth_angle,
@@ -48,7 +49,7 @@ def import_items() -> list[tuple[str, str, str]]:
 def load_import_settings(properties: Any) -> None:
     """Copy persistent collection settings into editable scene controls."""
 
-    collection = _collection(properties.active_import_id)
+    collection = collection_for_import(properties.active_import_id)
     if collection is None:
         properties.active_import_representation = ""
         properties.active_import_full_resolution_mesh = False
@@ -178,7 +179,7 @@ def sync_selected_settings(
 ) -> bool:
     """Load actual modifier values from the active or last selected terrain object."""
 
-    collection = _collection(properties.active_import_id)
+    collection = collection_for_import(properties.active_import_id)
     if collection is None:
         properties.selected_object_name = ""
         properties.selected_objects_signature = ""
@@ -209,7 +210,7 @@ def sync_selected_settings(
 def has_selected_terrain_objects(context: bpy.types.Context, import_id: str) -> bool:
     """Return whether the active import contains a selected terrain object."""
 
-    collection = _collection(import_id)
+    collection = collection_for_import(import_id)
     return collection is not None and bool(
         _selected_terrain_objects(context, collection)
     )
@@ -218,7 +219,7 @@ def has_selected_terrain_objects(context: bpy.types.Context, import_id: str) -> 
 def import_native_subdivision_level(import_id: str) -> int:
     """Return the subdivision level that matches an import's elevation grid."""
 
-    collection = _collection(import_id)
+    collection = collection_for_import(import_id)
     if collection is None:
         return 0
     reduction_factor = collection.get("blender_terrain_base_mesh_reduction_factor", 1)
@@ -253,7 +254,7 @@ def _sync_selected_settings_on_timer() -> None:
 def select_import_objects(context: bpy.types.Context, import_id: str) -> int:
     """Select every mesh object owned by one terrain import."""
 
-    collection = _collection(import_id)
+    collection = collection_for_import(import_id)
     if collection is None:
         raise UserInputError("The selected terrain import no longer exists")
     for object_ in context.selected_objects:
@@ -281,19 +282,8 @@ def count_strength_seams(collection: bpy.types.Collection) -> int:
     return seams
 
 
-def _collection(import_id: str) -> bpy.types.Collection | None:
-    return next(
-        (
-            collection
-            for collection in bpy.data.collections
-            if collection.get("blender_terrain_import_id") == import_id
-        ),
-        None,
-    )
-
-
 def _required_displacement_collection(import_id: str) -> bpy.types.Collection:
-    collection = _collection(import_id)
+    collection = collection_for_import(import_id)
     if collection is None:
         raise UserInputError("Choose a terrain import first")
     metadata = read_terrain_metadata(dict(collection.items()))

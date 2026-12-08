@@ -15,6 +15,7 @@ from typing import Any, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener
+from uuid import uuid4
 
 import numpy as np
 from numpy.typing import NDArray
@@ -22,7 +23,7 @@ from numpy.typing import NDArray
 from ...catalog.models import DatasetKind
 from ...catalog.selection import LayerRequest, ProductSelection
 from ...core.acquisition import AcquiredRasterLayer
-from ...core.delivery import TransferProgress
+from ...core.delivery import TransferProgress, report_imagery_file
 from ...core.imagery_processing import ProcessedImageryTile, process_imagery_windows
 from ...core.planning import ImportPlan
 from ...core.roi import BBoxWGS84
@@ -419,7 +420,7 @@ class Sentinel2Acquirer:
                 )
                 cached = False
             paths.append(path)
-            _report(progress_callback, completed, len(scenes), path, cached)
+            report_imagery_file(progress_callback, completed, len(scenes), path, cached)
         manifest = target / "source_manifest.json"
         _write_scene_manifest(manifest, selection.temporal_policy, scenes)
         return AcquiredRasterLayer(
@@ -523,7 +524,7 @@ def _write_scene_manifest(
             raise RasterFormatError("Cached Sentinel-2 provenance does not match its scenes")
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    part = path.with_name(path.name + ".part")
+    part = path.with_name(f"{path.name}.{uuid4().hex}.part")
     try:
         with part.open("xb") as stream:
             stream.write(encoded)
@@ -639,25 +640,3 @@ def _safe_scene_id(value: str) -> str:
     if not value or any(character not in safe_characters for character in value):
         raise ProviderContractChanged("Sentinel-2 scene identifier is unsafe")
     return value
-
-
-def _report(
-    callback: Callable[[TransferProgress], None] | None,
-    completed: int,
-    total: int,
-    path: Path,
-    cached: bool,
-) -> None:
-    if callback is not None:
-        size = path.stat().st_size if path.is_file() else 0
-        callback(
-            TransferProgress(
-                DatasetKind.IMAGERY.value,
-                completed - 1,
-                total,
-                path.name,
-                size,
-                size if cached else None,
-                cached,
-            )
-        )

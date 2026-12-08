@@ -167,4 +167,4 @@ def _natural_colour_rgb(reflectance: NDArray[np.float32]) -> NDArray[np.uint8]:
         _WHITE_REFLECTANCE - _BLACK_REFLECTANCE
     )
     srgb = np.power(np.clip(normalized, 0.0, 1.0), 1.0 / 2.2)
-    return np.rint(srgb * 255.0).astype(np.uint8)
+    return np.asarray(np.rint(srgb * 255.0), dtype=np.uint8)
