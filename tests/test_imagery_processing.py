@@ -184,3 +184,31 @@ def test_sentinel_scene_classification_masks_cloud_pixels(tmp_path: Path) -> Non
 
     assert outputs
     assert all(output.path.is_file() for output in outputs)
+
+
+def test_orthophoto_mosaic_preserves_pixels_priority_and_nodata(tmp_path: Path) -> None:
+    from PIL import Image
+
+    from blender_terrain.core.imagery import plan_texture_tiles
+
+    plan = create_import_plan(
+        BBoxWGS84(8.53, 47.36, 8.531, 47.361), "CH_SWISSALTI3D",
+        2.0, True, 2.0, native_resolution_override=0.5, working_crs_epsg=2056,
+    )
+    request = plan_texture_tiles(plan, "mosaic")[0]
+    first = np.full((request.height, request.width, 3), (12, 96, 220), np.float32)
+    first[:, :request.width // 2] = -9999
+    fallback = np.full_like(first, (51, 72, 93))
+    paths = (tmp_path / "first.npy", tmp_path / "fallback.npy")
+    for path, pixels in zip(paths, (first, fallback), strict=True):
+        write_imagery_window(path, pixels, request.bounds, -9999, ("B04", "B03", "B02"))
+
+    outputs = process_imagery_windows(
+        paths, plan, tmp_path / "output", "mosaic", sample_encoding="uint8",
+    )
+
+    with Image.open(outputs[0].path) as image:
+        actual = np.asarray(image)
+    assert actual.shape == (request.height, request.width, 3)
+    assert np.all(actual[:, :request.width // 2] == (51, 72, 93))
+    assert np.all(actual[:, request.width // 2:] == (12, 96, 220))

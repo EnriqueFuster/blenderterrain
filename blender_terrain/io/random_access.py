@@ -142,23 +142,44 @@ class HttpRangeReader:
         _validate_range(offset, length, self.size)
         first_block = offset // self._block_bytes
         last_block = (offset + length - 1) // self._block_bytes
-        indices = tuple(range(first_block, last_block + 1))
-        with ThreadPoolExecutor(max_workers=min(4, len(indices))) as executor:
-            blocks = tuple(executor.map(self._read_block, indices))
-        payload = bytearray().join(blocks)
+        blocks: dict[int, bytes] = {}
+        batches: list[list[int]] = []
+        # Merge adjacent misses to amortize HTTP/TLS latency without overfetching.
+        maximum_batch_blocks = max(1, 1_048_576 // self._block_bytes)
+        for index in range(first_block, last_block + 1):
+            path = self._block_path(index)
+            expected = min(self._block_bytes, self.size - index * self._block_bytes)
+            if path.is_file() and path.stat().st_size == expected:
+                blocks[index] = path.read_bytes()
+            elif (
+                batches and batches[-1][-1] == index - 1
+                and len(batches[-1]) < maximum_batch_blocks
+            ):
+                batches[-1].append(index)
+            else:
+                batches.append([index])
+        if len(batches) > 1:
+            with ThreadPoolExecutor(max_workers=min(4, len(batches))) as executor:
+                for fetched in executor.map(self._fetch_blocks, batches):
+                    blocks.update(fetched)
+        elif batches:
+            blocks.update(self._fetch_blocks(batches[0]))
+        payload = bytearray().join(blocks[index] for index in range(first_block, last_block + 1))
         relative = offset - first_block * self._block_bytes
         return bytes(payload[relative : relative + length])
 
-    def _read_block(self, block_index: int) -> bytes:
-        path = self._block_path(block_index)
-        expected = min(self._block_bytes, self.size - block_index * self._block_bytes)
-        if path.is_file() and path.stat().st_size == expected:
-            return path.read_bytes()
-        payload, total = self._fetch(block_index * self._block_bytes, expected)
+    def _fetch_blocks(self, indices: list[int]) -> dict[int, bytes]:
+        offset = indices[0] * self._block_bytes
+        length = min(len(indices) * self._block_bytes, self.size - offset)
+        payload, total = self._fetch(offset, length)
         if total != self.size:
             raise DownloadIntegrityError("Remote raster size changed during range access")
-        self._store_block(block_index, payload)
-        return payload
+        blocks = {}
+        for position, index in enumerate(indices):
+            block = payload[position * self._block_bytes : (position + 1) * self._block_bytes]
+            self._store_block(index, block)
+            blocks[index] = block
+        return blocks
 
     def _fetch(self, offset: int, length: int) -> tuple[bytes, int]:
         request = Request(

@@ -91,6 +91,19 @@ def _reproject_request(
     crs: CRSInfo,
     sample_encoding: Literal["reflectance", "uint8"],
 ) -> NDArray[np.uint8]:
+    # Sources sharing the output CRS can be rejected without transforming pixels.
+    # Keep other CRSs for the per-block check; transformed corner bounds alone
+    # would not reliably enclose a curved projected edge.
+    sources = []
+    for reader in readers:
+        extent = reader.georeference.bounds(reader.data.shape[1], reader.data.shape[0])
+        west, south, east, north = extent
+        if reader.georeference.epsg == crs.epsg and (
+            east <= bounds.west or west >= bounds.east
+            or north <= bounds.south or south >= bounds.north
+        ):
+            continue
+        sources.append((reader, extent))
     output = np.zeros((height, width, 3), dtype=np.uint8)
     covered = np.zeros((height, width), dtype=np.bool_)
     eastings = bounds.west + (np.arange(width, dtype=np.float64) + 0.5) * (
@@ -101,7 +114,7 @@ def _reproject_request(
 
     transformers = {
         epsg: Transformer.from_crs(crs.epsg, epsg, always_xy=True)
-        for epsg in {reader.georeference.epsg for reader in readers}
+        for epsg in {reader.georeference.epsg for reader, _ in sources}
         if epsg != crs.epsg
     }
     for start in range(0, height, block_rows):
@@ -111,17 +124,24 @@ def _reproject_request(
         )
         x, y = np.meshgrid(eastings, northings)
         coordinates = {crs.epsg: (x, y)}
+        coordinate_extents = {}
         block = output[start:stop]
         block_covered = covered[start:stop]
-        for reader in readers:
+        for reader, extent in sources:
+            if block_covered.all():
+                break
             geo = reader.georeference
             if geo.epsg not in coordinates:
                 coordinates[geo.epsg] = transformers[geo.epsg].transform(x, y)
             source_x, source_y = coordinates[geo.epsg]
-            west, south, east, north = geo.bounds(reader.data.shape[1], reader.data.shape[0])
+            if geo.epsg not in coordinate_extents:
+                coordinate_extents[geo.epsg] = (
+                    source_x.min(), source_y.min(), source_x.max(), source_y.max()
+                )
+            left, bottom, right, top = coordinate_extents[geo.epsg]
+            west, south, east, north = extent
             if (
-                source_x.max() < west or source_x.min() > east
-                or source_y.max() < south or source_y.min() > north
+                right < west or left > east or top < south or bottom > north
             ):
                 continue
             columns = np.rint((source_x - geo.origin_x) / geo.pixel_width - 0.5).astype(int)
