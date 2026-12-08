@@ -1,287 +1,269 @@
 # Data providers and products
 
-This guide describes the external datasets known to BlenderTerrain. The bundled TOML catalog is
-the executable source of truth used by the application; this page helps users judge suitability.
-Resolution means nominal grid spacing, not guaranteed horizontal or vertical accuracy.
+Choose elevation and imagery independently for your area of interest (ROI).
+This guide explains the available data, access methods and practical limitations.
+For installation and the workflow, see the [main README](../README.md).
 
-## Status terminology
+**Inventory reviewed: 8 December 2026.** The [bundled catalog](../blender_terrain/catalog/data/)
+contains **31 records: 27 selectable products and 4 research entries**.
+This review checks implementation and published documentation, not fresh downloads
+of every product. Local coverage and service availability still require acquisition.
 
-- **Supported:** integrated into the normal workflow and covered by regression tests.
-- **Experimental:** integrated end to end, but availability, coverage or performance still needs
-  broader field validation.
-- **Researched:** recorded for possible future integration and never offered as a candidate.
+- [Choosing data](#choosing-data)
+- [Spain](#spain--igncnig-and-pnoa)
+- [France](#france--ign-géoplateforme)
+- [Switzerland](#switzerland--swisstopo)
+- [United Kingdom](#united-kingdom)
+- [Worldwide elevation and imagery](#worldwide-elevation-and-imagery)
+- [Bathymetry](#bathymetry--gebco-2026)
+- [Local rasters](#local-rasters)
+- [Licensing and attribution](#licensing-and-attribution)
 
-## Offline territorial reference (coverage work in progress)
+## Choosing data
 
-The bundled `assets/world_territories.geojson.gz` is derived from Natural Earth
-Admin 0 Countries 1:10m v5.1.2, public domain, using default de facto boundaries.
-It is a generalized administrative hint, not a product footprint or an assertion
-of legal boundaries. Products with `search_territories` now use intersection with
-the complete ROI polygon, including holes and separate components, to limit the
-ordinary selector. A foreign search scope is hidden but remains **unknown** in
-diagnostics; administrative boundaries do not prove that product data is absent.
-Verified product footprints can override this hint, including cross-border data.
+| Need | Choose | What to expect |
+| --- | --- | --- |
+| Ground relief without buildings or vegetation | DTM | National terrain models, or a modelled global alternative such as GEDTM30. |
+| Roofs, trees and surface structures | DSM | A height field of the visible surface, not separate building meshes. |
+| Fine visual detail | Aerial orthophoto | Usually sharper than satellite imagery; dates and coverage vary locally. |
+| Dated imagery outside local coverage | Sentinel-2 L2A | 10 m RGB with date and cloud filtering. |
+| A fixed satellite backdrop | WorldCover Sentinel-2 composite | Static 2021 imagery, distinct from land-cover classification. |
+| Coastal seabed | GEBCO | Coarse bathymetry with a source-type grid. |
 
-The source and SHA-256 are pinned in `scripts/prepare_world_territories.py` and the
-adjacent license file. Preparation runs outside Blender with Shapely 2.2.0:
+**Resolution is grid spacing, not positional or height accuracy.** Image resolution
+and elevation resolution are independent. A 10 cm orthophoto does not improve the
+detail of a 2 m height model; finer output pixels or extra subdivisions cannot
+recover observations absent from the source.
 
-```powershell
-# Repository root; use an isolated preparation environment with Shapely 2.2.0.
-python scripts/prepare_world_territories.py SOURCE.geojson blender_terrain/assets/world_territories.geojson.gz
-```
-
-Download `SOURCE.geojson` from the exact URL recorded in that script. A checksum
-mismatch fails preparation. No simplification is applied (0 m tolerance); all
-4,274 polygon components and 20 holes are retained. The source's invalid Egypt
-geometry is repaired using `make_valid`. The prepared map contains 258 features
-and 548,472 vertices: 12,612,650 raw bytes, 4,523,401 gzip bytes. Its loader bypasses
-the expensive user-ring validation because preparation has already validated it.
-Measured locally: 0.238 s cold load and 0.278 ms per point lookup (100 warm queries).
-Point lookup is diagnostic only; it must not replace polygon intersection for a ROI.
-Shapely is not required by the add-on or added to runtime dependencies.
-
-Pyclipper 1.4.0 (MIT) performs polygon intersection, difference and union, wrapping
-Clipper 6.4.2 (Boost
-Software License 1.0). Both notices are bundled in `assets/pyclipper-license.txt`.
-The extension includes nine verified wheels: CPython 3.11/3.12/3.13 for Windows
-x64, Linux x64 and macOS universal2 (Intel/ARM). They add 4,047,313 bytes before
-ZIP compression. Blender installs the appropriate wheel with the extension;
-users do not need a compiler or a separate installation. The Python package
-declares the same pinned version. Native Linux/macOS execution needs platform
-validation even though matching wheels are provided.
-
-Coordinates are quantized to 1e-9 degrees for integer clipping. This is not a
-metre-based buffer or geometry simplification. Coverage classification uses polygon
-difference; approximate physical coverage percentages use geodesic areas. Separate
-components must represent regions crossing the antimeridian.
-
-Coverage evidence records its product, geometry, source, version, date, license,
-investigated scope and whether that investigation was exhaustive. Missing or
-uncertain evidence is **unknown**. A file index does not establish valid pixels;
-complete or partial data coverage requires valid-data evidence for the entire ROI.
-Only a declared `envelope_verified` domain or exhaustive evidence can establish
-absence. Current administrative masks are search hints; provider job adapters for
-verified footprints, precise official border extensions, and multi-product terrain
-mosaics remain pending.
-
-The UI caches assessments and diagnostics for the full ROI geometry without network
-requests from selectors. A manually selected product remains selected after moving
-the ROI. If ineligible, it is marked and blocks acquisition until the user changes
-it. An explicit choice of no imagery is also preserved. Automatic recommendations
-apply only while the user has not selected a product explicitly.
-
-The acquisition UI separates elevation type (DTM/DSM) and imagery type (aerial,
-satellite, none) from source selection. These presentation controls delegate to
-the existing persisted product IDs. Selecting a global satellite alternative from
-the aerial view explicitly changes the imagery type. Provider limitations and
-spatial search internals are not shown as a list of unavailable imagery. Selected
-source metadata is grouped under **Selected Data**, collapsed by default, with separate elevation,
-imagery and marine sections. Each source lists provider, edition, license and
-source/output spacing. Imagery dimensions and tile counts are planning estimates.
-A separate memory section distinguishes elevation raster buffers from total
-decoded textures; neither is advertised as peak RAM, actual VRAM, or download size.
-The former **Sources and Coverage** disclosure has been removed.
-
-Remote COG reads combine adjacent missing cache blocks into requests of at most
-1 MiB (or one configured block if larger), with at most four concurrent requests.
-Cached reads run without creating worker threads. These changes preserve source
-bytes, integrity checks and the existing cache format. Texture preparation skips
-nonintersecting sources in the output CRS and stops searching once a block is fully
-covered, preserving source priority, NoData handling and output resolution.
-
-An output budget warning does not invalidate an online ROI or prevent source
-discovery. Once sources are found, **Download and Prepare** remains available.
-Native and explicit output spacings are preserved even when their total cell or
-pixel counts exceed the Auto budgets. Terrain stays split into objects of at most
-512 x 512 cells; texture requests stay at most 4096 x 4096 pixels and also respect
-the per-texture pixel budget. More tiles are generated instead of lowering detail.
-The removed adjustment dialog no longer switches either layer to Auto. Only an
-explicit user choice of Auto permits a coarser output to fit its aggregate budget.
-The UI reports the larger total working set: splitting textures bounds processing
-per file, but does not reduce total disk use or Blender scene/GPU memory. Elevation
-processing still retains its output arrays until they are written. Requests above
-16,384 terrain objects or texture tiles require separate jobs to avoid unbounded
-planning and scene growth; they are never silently resampled. Manual object layouts
-must still respect the existing 512-cell dimension limit.
-CNIG source discovery uses a lightweight planning grid without changing the saved
-product, requested output resolution, or imagery settings. Background results are
-discarded when the full geometry or request settings have changed.
-
-This is the first UI/discovery block of the revised cross-border design. The new
-multi-source selection, resolution-pair alternatives, vertical compatibility checks,
-explicit global fallback and end-to-end N-source mosaics are not implemented yet.
-No mosaic is exposed as executable based only on administrative hints.
+**Availability:** *Integrated* means implemented and selectable; *Research* means
+not offered for download. Integration does not imply continuous geographic
+coverage or guaranteed service availability.
 
 ## Spain — IGN/CNIG and PNOA
 
-Broad envelopes cover mainland Spain, Balearic Islands, Ceuta, Melilla and Canary Islands, but
-exact sheet coverage is checked per ROI. Mainland products use ETRS89 UTM zones 29–31 and Canary
-products use REGCAN95 UTM zone 28.
+**Integrated.** [Catalog](../blender_terrain/catalog/data/spain.toml).
+MDT products describe ground relief; MDS products include surface features.
+Exact availability and capture dates depend on individual published sheets.
 
-| Product | Kind | Grid spacing | Coverage/version | Status |
-| --- | --- | ---: | --- | --- |
-| MDT50CM | Derived DTM | 0.5 m | Third coverage; incomplete | Supported |
-| MDT02 | Derived DTM | 2 m | Second coverage | Supported |
-| MDT05 | Derived DTM | 5 m | Second coverage | Supported |
-| MDT25 | Derived DTM | 25 m | Second coverage | Supported |
-| MDT200 | Derived DTM | 200 m | Second coverage | Supported |
-| MDS50CM | DSM | 0.5 m | Third coverage; incomplete | Supported |
-| MDS02 | DSM | 2 m | Second coverage | Supported |
-| MDS05 | DSM | 5 m | Second coverage | Supported |
-| PNOA Máxima Actualidad | Orthophoto | Spatially variable; catalogued at 0.25 m | Latest published mosaic | Supported |
+**Territorial scope in the add-on:** mainland Spain, the **Balearic Islands**,
+**Canary Islands**, **Ceuta** and **Melilla** are included in catalog search and
+planning. This is not a promise that every product covers every territory. The
+third-coverage 0.5 m products remain incomplete; Canary Islands acquisition has
+additional CRS restrictions described below.
 
-Sources: [CNIG Download Centre](https://centrodedescargas.cnig.es/CentroDescargas/) and
-[PNOA WMS](https://www.ign.es/wms-inspire/pnoa-ma?SERVICE=WMS&REQUEST=GetCapabilities).
-The catalog records CC BY 4.0 and attribution to the Instituto Geográfico Nacional de España.
-Third-coverage products are not assumed to cover every ROI. PNOA capture date and native
-resolution also vary spatially.
+| Provider | Product ID | Data | Source spacing | Coverage / edition / limits |
+| --- | --- | --- | --- | --- |
+| IGN / CNIG | `MDT50CM` | DTM | 0.5 m | Third coverage; incomplete. |
+| IGN / CNIG | `MDT02` | DTM | 2 m | Second coverage; sheet discovery required. |
+| IGN / CNIG | `MDT05` | DTM | 5 m | Second coverage; sheet discovery required. |
+| IGN / CNIG | `MDT25` | DTM | 25 m | Second coverage; sheet discovery required. |
+| IGN / CNIG | `MDT200` | DTM | 200 m | Second coverage; sheet discovery required. |
+| IGN / CNIG | `MDS50CM` | DSM | 0.5 m | Third coverage; incomplete. |
+| IGN / CNIG | `MDS02` | DSM | 2 m | Second coverage; sheet discovery required. |
+| IGN / CNIG | `MDS05` | DSM | 5 m | Second coverage; sheet discovery required. |
+| IGN / PNOA | `PNOA_MA` | PNOA Máxima Actualidad orthophoto | 0.25 m catalog reference | Latest published mosaic; effective resolution and flight year vary spatially. |
 
-### CNIG elevation downloads
+**Access:** elevation TIFFs use the official CNIG batch workflow directly from
+Python. No Java, JDK, OpenWebStart or JAR is required. PNOA retains its separate
+WMS image service. Validated sheets are cached; failures never replace a selected
+2 m product with a 5 m model.
 
-MDT50CM, MDT02, MDT05, MDT25, MDT200, MDS50CM, MDS02 and MDS05 use the official
-batch flow directly from Python. Java, a JDK, OpenWebStart and the official JAR are
-not used or bundled. BlenderTerrain follows the public basket/license/survey flow,
-parses the server-issued JNLP as XML and reads the authorized `generarFichero.do`
-list using that unchanged batch identifier. This is the same resource consumed by
-the official desktop client. URLs are taken from the list, never guessed.
+**Limits:** CNIG acquisition follows an observed official-client contract, not a
+documented third-party API. Canary Islands support remains constrained by CRS
+validation: inconsistent sheet metadata is rejected and PNOA does not accept
+EPSG:4083 requests.
 
-Each missing sheet uses a dedicated anonymous session. The response must match its
-selected catalog identifier and filename (allowing observed case/separator aliases).
-Only emitted `ftpcdd.cnig.es` archive URLs are accepted. This host currently emits
-HTTP URLs; plaintext HTTP is explicitly permitted only for this host and this caller.
-Other providers retain the download utility's HTTPS-only default.
-
-Streaming uses the existing bounded downloader with progress, cancellation, a
-30-second socket timeout and at most three attempts for transient network failures.
-Known authorization failures stop without retrying or switching products. Incomplete
-and invalid files are removed from temporary storage. Complete TIFFs are decoded and
-checked against catalog resolution and native CRS before atomic cache publication;
-completed sheets are reused on retry. Published lengths are checked when provided;
-no unpublished cryptographic checksum is assumed.
-
-These are observed service contracts, **not a documented third-party API or a CNIG
-support commitment**. The official [batch-download manual](https://www.cnig.es/RSSCDD/archivos/CDD_OWS_English.pdf)
-documents the desktop workflow. Contract changes or new interactive authorization
-requirements stop the acquisition; browser tokens and CAPTCHA solutions are never
-fabricated. PNOA retains its existing WMS mechanism.
-
-Known Canary Islands limitations remain separate: tested REGCAN95-named sheets
-declared EPSG:25828 instead of the expected EPSG:4083 and are rejected rather than
-relabelled. The existing PNOA planning path also rejects EPSG:4083 axis handling.
-The Python implementation is portable, but native Linux/macOS runtimes still need
-field validation.
+**Sources:** [CNIG Download Centre](https://centrodedescargas.cnig.es/CentroDescargas/),
+[official batch-download manual](https://www.cnig.es/RSSCDD/archivos/CDD_OWS_English.pdf),
+[PNOA WMS capabilities](https://www.ign.es/wms-inspire/pnoa-ma?SERVICE=WMS&REQUEST=GetCapabilities).
 
 ## France — IGN Géoplateforme
 
-French products are requested from the IGN Géoplateforme raster WMS in Lambert-93 (EPSG:2154).
-The current envelope covers metropolitan France and Corsica; valid pixels and exact local
-availability are confirmed during acquisition.
+**Integrated.** [Catalog and WMS contracts](../blender_terrain/catalog/data/france.toml).
 
-| Product | Kind | Grid spacing | Main limitation | Status |
-| --- | --- | ---: | --- | --- |
-| RGE ALTI | Derived DTM | 1 m | Valid coverage is not guaranteed throughout the envelope | Experimental |
-| MNS-Correl | DSM | 0.5 m | Coverage is heterogeneous | Experimental |
-| BD ORTHO | Orthophoto | 0.2 m | Edition and coverage vary spatially | Experimental |
+**Territorial scope in the add-on:** metropolitan mainland France and **Corsica**,
+using Lambert-93 (EPSG:2154). **Overseas territories are not integrated** into this
+French adapter: this includes Guadeloupe, Martinique, French Guiana, Réunion,
+Mayotte and other overseas territories. IGN publishes some overseas datasets,
+including MNS-Correl, but this implementation does not request their regional
+coverage/CRS. Compatible global or local data remain separate alternatives.
 
-Sources: [RGE ALTI](https://geoservices.ign.fr/rgealti),
-[BD ORTHO](https://geoservices.ign.fr/bdortho) and
-[Géoplateforme WMS](https://data.geopf.fr/wms-r/wms). These products use the French Open Licence
-2.0 with attribution to IGN France. Overseas territories currently use compatible global sources.
+| Provider | Product ID | Data | Source spacing | Coverage / edition / limits |
+| --- | --- | --- | --- | --- |
+| IGN France / Géoplateforme | `FR_RGE_ALTI_1M` | RGE ALTI DTM | 1 m | Ground relief; source density and accuracy vary. |
+| IGN France / Géoplateforme | `FR_MNS_CORREL_50CM` | MNS-Correl DSM | 0.5 m | Buildings and vegetation from aerial-image correlation; gaps remain possible. |
+| IGN France / Géoplateforme | `FR_BD_ORTHO` | BD ORTHO orthophoto | 0.2 m | Aerial texture; edition and effective detail vary spatially. |
 
-## Worldwide elevation
+**Access:** Géoplateforme WMS returns numeric Float32 BIL elevation windows and
+PNG imagery. Elevation values are not inferred from shaded-relief pictures.
+MNS-Correl is distinct from IGN's LiDAR HD DSM, which is not a separate integrated
+product. Valid pixels are checked during acquisition.
 
-### GEDTM30 v1.1
+**Sources:** [RGE ALTI](https://cartes.gouv.fr/rechercher-une-donnee/dataset/IGNF_RGE-ALTI),
+[MNS-Correl](https://www.data.gouv.fr/datasets/mns-correl),
+[BD ORTHO](https://cartes.gouv.fr/rechercher-une-donnee/dataset/IGNF_BD-ORTHO),
+[Géoplateforme WMS capabilities](https://data.geopf.fr/wms-r/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities).
 
-- **Semantics:** modelled DTM, not a measured national bare-earth DTM.
-- **Grid spacing:** 30 m.
-- **Envelope:** 65°S–85°N, subject to missing or uncertain cells.
-- **Auxiliary data:** uncertainty and a JRC Global Surface Water-derived mask are retained.
-- **License:** CC BY 4.0; attribution to OpenGeoHub Foundation.
-- **Status:** Experimental.
+## Switzerland — swisstopo
 
-Source: [GEDTM30 v1.1](https://github.com/openlandmap/GEDTM30/releases/tag/v1.1).
+**Integrated: all three products are selectable.**
+[Catalog](../blender_terrain/catalog/data/switzerland.toml).
+The adapter discovers dated tiles through STAC and reads intersecting GeoTIFF/COG
+windows in LV95 (EPSG:2056). Elevation retains the LN02 height reference.
 
-### Copernicus DEM GLO-30
+**Territorial scope in the add-on:** Swiss DTM and DSM search is restricted to
+Switzerland. SWISSIMAGE search also includes **Liechtenstein**. Actual tile
+availability and valid pixels still require acquisition; these scopes do not
+extend the national products to neighbouring France, Italy, Austria or Germany.
 
-- **Semantics:** DSM containing surface features; never silently substituted for a DTM.
-- **Grid spacing:** 30 m.
-- **Coverage:** worldwide envelope, although the public AWS copy can omit individual tiles and
-  marine cells need not contain useful terrain.
-- **License:** Copernicus DEM terms; attribution “Contains modified Copernicus DEM data (2021)”.
-- **Status:** Experimental.
+| Provider | Product ID | Data | Source spacing | Coverage / edition / limits |
+| --- | --- | --- | --- | --- |
+| swisstopo | `CH_SWISSALTI3D` | swissALTI3D DTM | 0.5 m and 2 m | Ground relief; some 0.5 m cells are oversampled from sparser observations. |
+| swisstopo | `CH_SWISSSURFACE3D_RASTER` | swissSURFACE3D Raster DSM | 0.5 m | Buildings, vegetation and bridges; capture years differ by tile. |
+| swisstopo | `CH_SWISSIMAGE_DOP10` | SWISSIMAGE orthophoto | 0.1 m and 2 m COG variants | Switzerland and Liechtenstein search scope; effective Alpine detail is commonly 0.2–0.25 m. |
 
-Source: [Copernicus DEM on AWS](https://registry.opendata.aws/copernicus-dem/).
+The latest compatible edition is selected per tile, so a large ROI may combine
+dates. **Native** imagery requests the 0.1 m variant; coarser outputs use a suitable
+source variant and reduction. The 2 m distribution is a lower-detail alternative.
 
-## Worldwide imagery
+**Accuracy reference:** swisstopo reports about 0.3 m for newer swissALTI3D LiDAR
+observations and 1–3 m for high-altitude stereo-correlation data. Its swissSURFACE3D
+specification gives 0.2 m planimetric and 0.1 m altimetric accuracy at one sigma.
+These describe source quality, not guaranteed Blender output accuracy.
 
-### ESA WorldCover Sentinel-2 composite 2021
+**Compatibility limit:** the official 2026 SWISSIMAGE specification introduces
+RGBN (red, green, blue, near-infrared). The current adapter treats a fourth band
+as alpha; RGBN needs a separate correction and validation. Do not assume every
+new edition is supported. Some lake imagery requires an additional Planet credit.
 
-- **Semantics:** static surface-reflectance composite, not live imagery or an orthophoto.
-- **Grid spacing:** 10 m.
-- **Envelope:** 60°S–84°N, with variable valid coverage near limits and water-only areas.
-- **License:** CC BY 4.0; attribution to ESA WorldCover and modified Copernicus Sentinel data.
-- **Status:** Experimental.
+**Sources:** [swissALTI3D](https://www.swisstopo.admin.ch/en/height-model-swissalti3d),
+[swissSURFACE3D Raster](https://www.swisstopo.admin.ch/en/height-model-swisssurface3d-raster),
+[SWISSIMAGE specifications](https://www.swisstopo.admin.ch/en/orthoimage-swissimage-10),
+[STAC collections](https://data.geo.admin.ch/api/stac/v1/collections).
 
-Source: [ESA WorldCover data access](https://esa-worldcover.org/en/data-access).
+## United Kingdom
+
+**Integrated: seven selectable elevation products.**
+[Catalog and endpoints](../blender_terrain/catalog/data/united_kingdom.toml).
+Choose the relevant national source; the integration does not provide one
+continuous UK-wide high-resolution elevation service.
+
+**Territorial scope in the add-on:** England, Wales, Scotland and Northern Ireland
+use separate sources. Scottish coverage is limited to Phase 1 survey sites.
+No dedicated products are integrated for the Crown Dependencies (Isle of Man,
+Jersey and Guernsey) or British Overseas Territories. Broad UK search envelopes
+can still list a candidate near a dependency; that does not establish data coverage.
+
+| Provider | Product ID | Data | Source spacing | Coverage / edition / limits |
+| --- | --- | --- | --- | --- |
+| Environment Agency (England) | `GB_ENG_EA_LIDAR_COMPOSITE_1M_DTM` | DTM | 1 m | 2022 composite; about 99% of England, with local gaps. |
+| Environment Agency (England) | `GB_ENG_EA_LIDAR_COMPOSITE_1M_DSM_LAST_RETURN` | Last-return DSM | 1 m | 2022 composite; includes surface features, distinct from first-return DSM. |
+| DataMapWales | `GB_WLS_DMW_LIDAR_1M_32F_DTM` | DTM | 1 m | Catalogued 2020–2023 composite; NoData outside the Welsh footprint. |
+| DataMapWales | `GB_WLS_DMW_LIDAR_1M_32F_DSM` | DSM | 1 m | DTM and DSM cells may originate from different campaigns. |
+| Scottish Public Sector LiDAR | `GB_SCT_SRSP_PHASE1_DTM` | DTM | 1 m | Phase 1, 2011–2012; scattered survey sites, not national coverage. |
+| Scottish Public Sector LiDAR | `GB_SCT_SRSP_PHASE1_DSM` | DSM | 1 m | Same Phase 1 scope; missing tiles and NoData are checked. |
+| OSNI | `GB_NIR_OSNI_10M_DTM` | DTM | 10 m | Open-data sheet archive; stereo-derived terrain, not 1 m LiDAR. |
+
+**Access:** England uses WCS 2.0.1 GeoTIFF subsets. Wales uses published Float32
+COGs; Scotland uses Phase 1 GeoTIFF tiles. OSNI reads TIFF members from grouped
+ZIP archives with range access. Other Scottish phases are not integrated.
+
+**Coordinates:** Welsh and Scottish inputs use British National Grid (EPSG:27700)
+and bundled OSTN15 horizontal transformations. This does not transform heights
+or provide epoch-aware survey positioning. British heights retain Ordnance Datum
+Newlyn where specified. OSNI uses Irish Grid (EPSG:29903) and heights referenced
+to Belfast Lough mean sea level; its provider reports 1 m RMSE accuracy.
+
+**Sources:** EA [DTM](https://environment.data.gov.uk/dataset/13787b9a-26a4-4775-8523-806d13af58fc)
+and [last-return DSM](https://environment.data.gov.uk/dataset/9ba4d5ac-d596-445a-9056-dae3ddec0178),
+[DataMapWales viewer and COG links](https://datamap.gov.wales/maps/lidar-viewer/),
+[Scottish LiDAR registry](https://registry.opendata.aws/scottish-lidar/),
+[OSNI specifications](https://www.nidirect.gov.uk/articles/10m-digital-terrain-model-height-data).
+
+## Worldwide elevation and imagery
+
+**Integrated.** [Catalog](../blender_terrain/catalog/data/global.toml).
+These are explicit alternatives to national products. Latitude limits are
+the add-on's search domains, not guarantees of available tiles or clear pixels.
+
+| Provider | Product ID | Data | Source spacing | Coverage / edition / limits |
+| --- | --- | --- | --- | --- |
+| OpenGeoHub | `GEDTM30_V11` | modelled DTM | 30 m | 65°S–85°N; v1.1. |
+| Copernicus DEM | `COPERNICUS_GLO30_2021` | DSM | About 30 m | Public 2021 archive; omissions and no ocean tiles. |
+| ESA WorldCover | `ESA_WORLDCOVER_S2_2021` | Sentinel-2 composite | 10 m | 60°S–84°N; fixed 2021 imagery. |
+| Copernicus / Earth Search | `SENTINEL2_L2A` | RGB | 10 m | 56°S–84°N; dated Collection 1 L2A scenes. |
+
+- **GEDTM30:** reads modelled elevation and uncertainty COG windows, plus a JRC
+  [Global Surface Water v1.5](https://global-surface-water.appspot.com/download)
+  occurrence mask (1984–2024). Useful for broad relief; uncertainty varies and it
+  is not equivalent to surveyed national LiDAR.
+- **Copernicus DEM:** reads public GLO-30 COG tiles. Buildings and vegetation
+  remain in the model; it must not be interpreted as bare-earth terrain.
+- **WorldCover composite:** converts RGB/NIR imagery to a fixed natural-colour
+  texture. It is not the categorical land-cover raster and has no date selector.
+- **Sentinel-2 L2A:** searches STAC, reads B04/B03/B02 and scene classification COGs,
+  and masks clouds and invalid classes. Date range and scene cloud cover are
+  configurable; blank dates use the preceding 365 days. Up to two acquisitions per
+  grid tile can contribute to a texture, so dates may differ and gaps may remain.
+  Scene cloud percentage does not guarantee a clear ROI.
+
+**Sources:** [GEDTM30 v1.1](https://github.com/openlandmap/GEDTM30/releases/tag/v1.1),
+[Copernicus DEM archive](https://registry.opendata.aws/copernicus-dem/),
+[WorldCover annual composites](https://esa-worldcover.org/en/data-access),
+[Sentinel-2 COG archive](https://registry.opendata.aws/sentinel-2-l2a-cogs/),
+[Earth Search collection](https://earth-search.aws.element84.com/v1/collections/sentinel-2-c1-l2a).
 
 ## Bathymetry — GEBCO 2026
 
-Acquisition first uses CEDA OPeNDAP. If that service is unavailable, BlenderTerrain
-automatically requests the same GEBCO 2026 elevation and TID cells from the official
-[GEBCO subset application](https://download.gebco.net/), using its public web
-application contract. This contract is not a versioned API. Responses are bounded
-and checked for native grid alignment, dimensions, complete values and TID codes
-before entering the existing cache. No global download or dependency is required.
-Subset preparation has a three-minute timeout and supports job cancellation.
-Failure of both services remains an error; no other annual release is substituted.
+**Integrated.** Product `GEBCO_2026` supplies elevation and the Type Identifier
+(TID) source grid at **15 arc-seconds**: about 463 m north–south, with east–west
+spacing decreasing towards the poles. Many cells are interpolated; spacing does
+not imply uniformly measured seabed or survey accuracy.
 
-GEBCO provides a global 15 arc-second seabed grid: approximately 463 m north–south, while
-east–west spacing decreases with latitude. The compilation mixes measured and interpolated
-sources, so grid spacing does not imply survey accuracy.
+Acquisition first uses CEDA OPeNDAP. On service unavailability, the adapter requests
+the **same 2026 elevation and TID cells** through the official GEBCO subset
+application. Its fallback follows an observed web-application contract and can
+be affected by service changes; it does not switch annual releases.
 
-BlenderTerrain retains the Type Identifier quality grid and uses GEBCO only for marine cells.
-Higher-resolution land remains untouched and seabed values are resampled onto the terrain grid
-to produce continuous geometry. GEBCO is unsuitable for navigation, safety-critical work or
-dependable inland-water depth.
+Composition retains valid land elevation, uses source classification to identify
+water candidates, and can fill missing terrain cells with GEBCO. Resampling onto
+a finer terrain grid adds no seabed detail. Heights assume mean sea level, but
+shallow-water datums can differ. This is unsuitable for navigation or dependable
+lake and river depths.
 
-Source: [GEBCO 2026](https://www.gebco.net/data-products/gridded-bathymetry-data/gebco2026-grid),
-DOI `10.5285/4f68d5c7-45eb-f999-e063-7086abc036fa`. Attribution to the GEBCO Bathymetric
-Compilation Group 2026 is required.
+**Sources and citation:** [GEBCO specifications and terms](https://www.gebco.net/data-products-gridded-bathymetry-data/gebco2026-grid),
+[CEDA collection](https://catalogue.ceda.ac.uk/uuid/b28510bfa05b4ce388d2315c10f5823d/),
+[official subset application](https://download.gebco.net/),
+[GEBCO Bathymetric Compilation Group 2026, DOI](https://doi.org/10.5285/4f68d5c7-45eb-f999-e063-7086abc036fa).
 
-## Researched and potential future sources
+## Local rasters
 
-These entries have no announced order or release target. They will remain unavailable until
-their acquisition, coverage, licensing and regression gates are complete.
+**Use Local Rasters** accepts data you already hold, independently of the online
+catalog. It is a separate input mode, not automatic mixing of local and online sources.
 
-| Provider or product | Potential role | Current finding |
+| Input | Accepted data | Requirements |
 | --- | --- | --- |
-| swisstopo swissALTI3D | Swiss derived DTM, nominally 0.5 m | Researched; STAC asset, edition and resolution selection remain unimplemented |
-| swisstopo swissSURFACE3D Raster | Swiss DSM, nominally 0.5 m | Researched; progressive coverage needs item-level discovery |
-| swisstopo SWISSIMAGE DOP10 | Swiss orthophoto, nominally 0.1 m | Researched; edition and exact coverage unresolved |
-| Dynamic Sentinel-2 | Dated worldwide imagery | Deferred; needs cloud handling, mosaicking and temporal selection |
-| OpenAerialMap | Opportunistic aerial imagery | Considered; heterogeneous licenses, quality and coverage need strict filtering |
-| ArcticDEM and REMA | Polar elevation | Considered; polar CRS, tiling and semantics need a separate gate |
-| EMODnet and regional bathymetry | Higher-detail regional seabed | Considered; datum and licensing vary by source |
-| Additional national agencies | Authoritative local data | Evaluated independently; no country is promised or prioritised here |
+| Elevation | One TIFF or a folder of TIFFs | Compatible tiled Float32 GeoTIFF layouts, projected metric CRS, aligned grids, consistent spacing and coverage of the requested area. |
+| Imagery | GeoTIFF, PNG, JPEG, TIFF, BMP or WebP | Embedded GeoTIFF referencing, or a matching world file and `.prj`; square north-up pixels and a recognized projected metric EPSG CRS. |
 
-Recorded Swiss sources: [swissALTI3D](https://data.geo.admin.ch/api/stac/v1/collections/ch.swisstopo.swissalti3d),
-[swissSURFACE3D](https://data.geo.admin.ch/api/stac/v1/collections/ch.swisstopo.swisssurface3d-raster),
-[SWISSIMAGE](https://data.geo.admin.ch/api/stac/v1/collections/ch.swisstopo.swissimage-dop10) and
-[swisstopo terms](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices).
+Rotated imagery and arbitrary GDAL-supported layouts are not implied by these
+format names. The [elevation](../blender_terrain/core/local_elevation.py) and
+[imagery](../blender_terrain/core/local_imagery.py) validators define the supported layouts.
 
-## Selection and fallback rules
+## Licensing and attribution
 
-The ROI filters products by declared coverage but does not force a provider. Candidates remain
-separate for DTM, DSM, imagery and bathymetry. Ranking may recommend an option using semantics,
-effective resolution, authority, reliability, license and cost, but alternatives remain visible.
+Software licensing does not replace data licensing. Retain the source, product,
+acquisition year and modification notice appropriate to each render or export.
 
-Selections require confirmation before an immutable plan is created. If a chosen provider fails,
-BlenderTerrain reports the error and preserves reusable partial results; it never switches source
-silently. Changing the ROI or product invalidates the previous plan.
-
-## Verification and responsibility
-
-Endpoints, catalog structures and coverage can change independently of BlenderTerrain. The TOML
-catalog records last-verification dates, evidence URLs, acquisition contracts and limitations;
-runtime discovery remains authoritative for the current ROI. Users must verify source suitability,
-attribution and provider terms before publishing or distributing derived work.
+| Sources | Terms | Attribution to retain |
+| --- | --- | --- |
+| IGN/CNIG and PNOA | [IGN terms, compatible with CC BY 4.0](https://www.ign.es/resources/licencia/Condiciones_licenciaUso_IGN.pdf) | Product, date and IGN / contributing producers; identify derived work where applicable. |
+| IGN France | [Licence Ouverte 2.0](https://www.data.gouv.fr/pages/legal/licences/etalab-2-0) | IGN, source and update date. |
+| UK selectable elevation products | [OGL 3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/) as recorded per dataset | Named agency and required copyright notice; this does not license unrelated UK imagery or every Scottish campaign. |
+| swisstopo | [swisstopo OGD terms](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) | `© swisstopo`; additional Planet credit for relevant SWISSIMAGE lake areas. |
+| GEDTM30 | [Project license and citation](https://github.com/openlandmap/GEDTM30), catalogued as CC BY 4.0 | OpenGeoHub Foundation and product citation; retain accompanying water-mask provenance. |
+| JRC Global Surface Water, used with GEDTM30 | [JRC data terms](https://global-surface-water.appspot.com/download) | EC JRC/Google and the dataset/publication citation specified by JRC. |
+| WorldCover composite | [WorldCover terms](https://esa-worldcover.org/en/data-access), catalogued as CC BY 4.0 | ESA WorldCover and the applicable Copernicus Sentinel modification notice. |
+| Sentinel-2 L2A | [Sentinel legal notice](https://sentinels.copernicus.eu/documents/247904/690755/Sentinel_Data_Legal_Notice) | `Contains modified Copernicus Sentinel data [Year]` for derived imagery. |
+| Copernicus DEM | [Copernicus DEM terms](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | Applicable Copernicus DEM acknowledgement, including the 2021 release used here. |
+| GEBCO 2026 | [GEBCO terms](https://www.gebco.net/data-products-gridded-bathymetry-data/gebco2026-grid) | GEBCO Bathymetric Compilation Group 2026 and dataset DOI. |

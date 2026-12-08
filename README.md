@@ -15,11 +15,11 @@ textures outside Blender.
 ## Highlights
 
 - Interactive browser map, bounding-box, centre-and-size and polygon ROI inputs.
-- Official high-resolution terrain and orthophotography for Spain and metropolitan France.
-- Worldwide elevation, surface, satellite-composite and seabed fallback products.
+- National elevation for Spain, France, Switzerland and the United Kingdom; aerial imagery where integrated.
+- Global elevation, dated Sentinel-2 imagery, satellite-composite and seabed alternatives.
 - Independent DTM, DSM, imagery and bathymetry choices where coverage overlaps.
 - Background acquisition with progress, cancellation, retry and validated cache reuse.
-- Automatic CRS handling, bounded memory planning, mosaicking and deterministic terrain tiling.
+- Automatic CRS handling, windowed raster access, mosaicking and deterministic terrain tiling.
 - Real-world scale: one Blender unit represents one metre.
 - Editable displacement, subdivision, midlevel, smoothing and per-object overrides.
 - Optional seabed composition, image packing, GeoTIFF export and bake-and-merge.
@@ -39,7 +39,9 @@ never triggers an unconfirmed fallback.
 | ------------------------------- | ----------------------------------------------- | ----------------------------------------------- | ----------------------------------------------------------------- |
 | Spain                           | IGN/CNIG MDT and MDS families                   | PNOA Máxima Actualidad                         | 0.5–200 m elevation; PNOA varies spatially, catalogued at 0.25 m |
 | Metropolitan France and Corsica | IGN France RGE ALTI and MNS-Correl              | IGN France BD ORTHO                             | 1 m DTM, 0.5 m DSM, 0.2 m orthophoto                              |
-| Worldwide fallback              | GEDTM30 modelled DTM; Copernicus DEM GLO-30 DSM | ESA WorldCover Sentinel-2 composite 2021        | 30 m elevation; 10 m imagery composite                            |
+| Switzerland                     | swisstopo swissALTI3D and swissSURFACE3D Raster | SWISSIMAGE                                     | 0.5–2 m DTM, 0.5 m DSM; 0.1 m imagery grid, effective detail varies |
+| United Kingdom                  | EA, DataMapWales, Scottish Phase 1 and OSNI    | Global alternatives or local imagery           | 1 m DTM/DSM where covered; Northern Ireland DTM at 10 m           |
+| Worldwide alternatives          | GEDTM30 modelled DTM; Copernicus DEM GLO-30 DSM | Sentinel-2 L2A; WorldCover composite 2021       | About 30 m elevation; 10 m imagery                               |
 | Global ocean                    | GEBCO grid                                      | Seabed material composed with available imagery | 15 arc-seconds, about 463 m at the equator                        |
 
 These values are product grid spacings, not guaranteed positional or vertical accuracy. Coverage
@@ -67,7 +69,7 @@ and intermediate rasters in that directory. The add-on reuses those files across
 **Spanish elevation downloads:** all eight IGN/CNIG elevation families use the official
 batch flow directly from Python. Java, a JDK, OpenWebStart and manual JNLP handling are
 not required. PNOA keeps its existing WMS mechanism. See the
-[CNIG downloader limitations](docs/README.md#cnig-elevation-downloads) before relying
+[CNIG downloader limitations](docs/README.md#spain--igncnig-and-pnoa) before relying
 on unattended acquisitions.
 
 To build the ZIP from source:
@@ -90,12 +92,11 @@ wheels before building. Do not install dependencies with pip from Blender.
 5. Create the terrain and adjust displacement and subdivision in **Imported Terrain**.
 6. Optionally export prepared GeoTIFFs, pack imagery, or bake and merge the terrain.
 
-Start with a small ROI and **Auto** resolution. **Native** preserves the source spacing;
-oversized requests are rejected rather than silently reduced. Automatic resolution fits
-the internal processing budget. Native high-resolution data over a
-large area can require millions of samples and substantial cache, RAM and GPU memory. Preflight
-rejects requests beyond the processing limits (Balanced for new scenes). Older saved
-scenes retain their resource profile; no additional profile control is required.
+Start with a small ROI. **Native**, the default, preserves source spacing and splits
+larger outputs into tiles. Choose **Auto** explicitly if you want a coarser output
+to fit the planning budget. Native data over a large area can require substantial
+disk, RAM and GPU memory; tiling does not remove that total cost. Extremely large
+tile counts require separate jobs rather than silently reducing resolution.
 
 ## Terrain output
 
@@ -114,17 +115,17 @@ and alignment without resampling textures into an atlas.
 
 Local elevation input accepts the constrained tiled Float32 GeoTIFF layouts validated by the
 project. Files must share a compatible CRS and pixel grid and collectively cover the requested
-area. Local imagery uses PNG with matching PGW/WLD and PRJ sidecars and must overlap elevation.
+area. Local imagery supports the formats listed above and must cover the elevation area.
 Unsupported layouts fail explicitly rather than being interpreted silently.
 
 ## Known limitations
 
 - Exact national coverage and acquisition dates vary within published envelopes.
-- Very large native-resolution requests remain bounded to protect Blender and the workstation.
+- Extremely large native-resolution requests may require separate jobs.
 - Large imagery mosaics have not been comprehensively benchmarked across GPUs.
 - Terrain object creation runs in Blender's main process after background preparation finishes.
 - Different displacement settings on neighbouring objects can create visible seams.
-- Dynamic Sentinel-2 acquisition and inland-water bathymetry are not implemented.
+- Sentinel-2 cloud filtering does not guarantee clear pixels; reliable inland-water bathymetry is not implemented.
 
 ## Development
 
