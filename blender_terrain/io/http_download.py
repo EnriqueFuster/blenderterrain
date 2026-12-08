@@ -11,6 +11,7 @@ from typing import Protocol, cast
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+from uuid import uuid4
 
 from ..errors import (
     DownloadIntegrityError,
@@ -90,8 +91,7 @@ def download_public_tiff(
         validate_tiff_header(destination)
         return DownloadedAsset(destination, size, True)
 
-    part_path = destination.with_name(destination.name + ".part")
-    part_path.unlink(missing_ok=True)
+    part_path = destination.with_name(f"{destination.name}.{uuid4().hex}.part")
     client = opener or cast(_Opener, build_opener(_NoRedirects()))
     for attempt in range(retries + 1):
         try:
@@ -106,7 +106,20 @@ def download_public_tiff(
                 not_found_is_no_coverage,
             )
             validate_tiff_header(part_path)
-            finalize_part(part_path, destination)
+            try:
+                finalize_part(part_path, destination)
+            except DownloadIntegrityError:
+                if not destination.is_file():
+                    raise
+                # Another request may have published the same cached resource.
+                size = destination.stat().st_size
+                if size > maximum_bytes:
+                    raise DownloadIntegrityError(
+                        "Cached raster exceeds the configured byte limit"
+                    ) from None
+                validate_tiff_header(destination)
+                part_path.unlink(missing_ok=True)
+                return DownloadedAsset(destination, size, True)
             return DownloadedAsset(destination, written, False)
         except _RetryableDownloadError as exc:
             part_path.unlink(missing_ok=True)

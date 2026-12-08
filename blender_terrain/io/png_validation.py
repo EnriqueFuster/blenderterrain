@@ -6,6 +6,7 @@ import os
 import struct
 import zlib
 from pathlib import Path
+from uuid import uuid4
 
 import numpy as np
 from numpy.typing import NDArray
@@ -33,7 +34,7 @@ def write_rgb_png(path: Path, pixels: NDArray[np.uint8]) -> None:
         + _png_chunk(b"IEND", b"")
     )
     path.parent.mkdir(parents=True, exist_ok=True)
-    part = path.with_name(path.name + ".part")
+    part = path.with_name(f"{path.name}.{uuid4().hex}.part")
     try:
         with part.open("xb") as stream:
             stream.write(encoded)

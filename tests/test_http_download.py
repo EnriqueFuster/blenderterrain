@@ -13,6 +13,71 @@ from blender_terrain.io.http_download import download_public_tiff
 TIFF = b"II*\x00\x08\x00\x00\x00\x00"
 
 
+@pytest.mark.parametrize("cancel_first", [False, True])
+def test_interleaved_downloads_own_their_temporaries(tmp_path, cancel_first):
+    completed = []
+
+    def competing_download(written, total):
+        completed.append(download_public_tiff(
+            "https://example.test/source.tif", tmp_path, "source.tif",
+            maximum_bytes=100, opener=SequenceOpener([Response(TIFF)]),
+        ))
+
+    def first():
+        return download_public_tiff(
+            "https://example.test/source.tif", tmp_path, "source.tif",
+            maximum_bytes=100, opener=SequenceOpener([Response(TIFF)]),
+            progress_callback=competing_download,
+            cancelled=lambda: cancel_first and bool(completed),
+        )
+
+    if cancel_first:
+        with pytest.raises(JobCancelled):
+            first()
+    else:
+        assert first().cached
+    assert completed[0].path.read_bytes() == TIFF
+    assert not list(tmp_path.glob("*.part"))
+
+
+def test_cancelling_one_transfer_keeps_the_other_active(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    first_ready, second_ready, release_first, release_second, cancelled = (
+        Event() for _ in range(5)
+    )
+
+    def transfer(ready, release, cancellation):
+        def progress(written, total):
+            ready.set()
+            assert release.wait(5)
+
+        return download_public_tiff(
+            "https://example.test/source.tif", tmp_path, "source.tif",
+            maximum_bytes=100, opener=SequenceOpener([Response(TIFF)]),
+            progress_callback=progress, cancelled=cancellation,
+        )
+
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(transfer, first_ready, release_first, cancelled.is_set)
+        second = None
+        try:
+            assert first_ready.wait(5)
+            second = pool.submit(transfer, second_ready, release_second, lambda: False)
+            assert second_ready.wait(5)
+            cancelled.set()
+            release_first.set()
+            with pytest.raises(JobCancelled):
+                first.result(timeout=5)
+            assert not second.done()
+        finally:
+            release_first.set()
+            release_second.set()
+        assert second.result(timeout=5).path.read_bytes() == TIFF
+    assert not list(tmp_path.glob("*.part"))
+
+
 def test_plain_http_requires_explicit_host_permission(tmp_path):
     url='http://ftpcdd.cnig.es/source.tif'
     with pytest.raises(ValueError):
@@ -77,7 +142,7 @@ def test_downloads_atomically_and_reuses_valid_cache(tmp_path: Path) -> None:
     assert not downloaded.cached
     assert cached.cached
     assert progress == [(len(TIFF), len(TIFF))]
-    assert not (tmp_path / "source.tif.part").exists()
+    assert (tmp_path / "source.tif.part").read_bytes() == b"interrupted download"
 
 
 def test_cached_file_still_obeys_size_limit(tmp_path: Path) -> None:

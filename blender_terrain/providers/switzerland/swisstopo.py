@@ -14,6 +14,7 @@ from typing import Any, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, build_opener
+from uuid import uuid4
 
 import numpy as np
 from numpy.typing import NDArray
@@ -484,7 +485,7 @@ def write_swisstopo_manifest(
     if path.is_file() and path.read_bytes() == encoded:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    part = path.with_name(path.name + ".part")
+    part = path.with_name(f"{path.name}.{uuid4().hex}.part")
     part.unlink(missing_ok=True)
     try:
         with part.open("xb") as stream:

@@ -8,6 +8,7 @@ import os
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Protocol
+from uuid import uuid4
 
 import numpy as np
 from numpy.typing import NDArray
@@ -246,7 +247,7 @@ def _write_statistics(path: Path, data: NDArray[np.float32], nodata: float) -> N
 
 
 def _write_json(path: Path, payload: Mapping[str, object]) -> None:
-    part = path.with_name(path.name + ".part")
+    part = path.with_name(f"{path.name}.{uuid4().hex}.part")
     try:
         with part.open("xb") as stream:
             stream.write(json.dumps(payload, sort_keys=True).encode("utf-8"))

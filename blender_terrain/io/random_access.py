@@ -12,6 +12,7 @@ from typing import Any, Protocol
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+from uuid import uuid4
 
 from ..errors import DownloadIntegrityError, NoCoverageError, ProviderUnavailableError
 from .atomic import finalize_part
@@ -204,10 +205,16 @@ class HttpRangeReader:
         if path.is_file() and path.stat().st_size == len(payload):
             return
         path.parent.mkdir(parents=True, exist_ok=True)
-        part = path.with_name(path.name + ".part")
+        part = path.with_name(f"{path.name}.{uuid4().hex}.part")
         part.unlink(missing_ok=True)
         part.write_bytes(payload)
-        finalize_part(part, path)
+        try:
+            finalize_part(part, path)
+        except DownloadIntegrityError:
+            if not path.is_file() or path.read_bytes() != payload:
+                raise
+        finally:
+            part.unlink(missing_ok=True)
 
     def _block_path(self, block_index: int) -> Path:
         return self._cache_directory / f"{block_index:012d}.bin"

@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request
+from uuid import uuid4
 
 import numpy as np
 
@@ -565,7 +566,7 @@ def _cached_png_is_valid(
 
 
 def _write_json_sidecar(path: Path, payload: dict[str, object]) -> None:
-    part = path.with_name(path.name + ".part")
+    part = path.with_name(f"{path.name}.{uuid4().hex}.part")
     encoded = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
     try:
         with part.open("xb") as stream:

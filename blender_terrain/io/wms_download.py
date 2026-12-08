@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Protocol, cast
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+from uuid import uuid4
 
 from ..errors import (
     DownloadIntegrityError,
@@ -73,7 +74,7 @@ def download_wms_response(
     destination = safe_destination(cache_directory, filename)
     if destination.exists():
         raise DownloadIntegrityError("WMS destination already exists")
-    part = destination.with_name(destination.name + ".part")
+    part = destination.with_name(f"{destination.name}.{uuid4().hex}.part")
     part.unlink(missing_ok=True)
     client = opener or build_wms_opener()
     wait = sleeper or time.sleep

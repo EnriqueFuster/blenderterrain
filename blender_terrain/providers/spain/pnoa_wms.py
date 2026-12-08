@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+from uuid import uuid4
 
 from ...errors import (
     DownloadIntegrityError,
@@ -71,7 +72,7 @@ class PNOAWMSClient:
         cache_directory.mkdir(parents=True, exist_ok=True)
         if destination.exists():
             raise DownloadIntegrityError(f"Destination already exists: {destination.name}")
-        part_path = destination.with_name(destination.name + ".part")
+        part_path = destination.with_name(f"{destination.name}.{uuid4().hex}.part")
         if part_path.exists():
             raise DownloadIntegrityError(f"Partial download already exists: {part_path.name}")
 
