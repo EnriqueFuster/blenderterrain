@@ -143,11 +143,28 @@ def has_roi_input(properties: object) -> bool:
     return properties.west < properties.east and properties.south < properties.north
 
 
+def requested_imagery_options(properties: object) -> tuple[bool, float | None]:
+    from ..core.planning import resolve_imagery_options
+
+    return resolve_imagery_options(
+        properties.imagery_product, properties.imagery_gsd,
+        local=properties.elevation_source == "LOCAL",
+        use_local=bool(properties.local_imagery_path.strip()),
+    )
+
+
 def _invalidate_validation(properties: object, context: bpy.types.Context) -> None:
     """Mark estimates stale while preserving the current ROI definition."""
 
     if properties.internal_update:
         return
+    if (
+        properties.job_state == "INVALID_DATA"
+        and properties.job_message == properties.validation_message
+    ):
+        properties.job_state = ""
+        properties.job_message = ""
+        properties.job_progress = 0.0
     properties.is_valid = False
     properties.validation_message = (
         "Checking area and selected sources…" if has_roi_input(properties)
@@ -311,13 +328,16 @@ class BLENDERTERRAIN_ROIProperties(bpy.types.PropertyGroup):
     )
     use_local_imagery: BoolProperty(
         name="Use Local Imagery",
-        description="Texture the terrain with a georeferenced local PNG",
+        description="Legacy saved setting; the image path now controls local imagery",
         default=False,
-        update=_invalidate_validation,
+        options={"HIDDEN"},
     )
     local_imagery_path: StringProperty(
         name="Image",
-        description="PNG with same-name .pgw or .wld and .prj sidecars",
+        description=(
+            "GeoTIFF, or PNG/JPEG/TIFF/BMP/WebP with world and PRJ sidecars; "
+            "clear the path to create terrain without imagery"
+        ),
         subtype="FILE_PATH",
         update=_invalidate_validation,
     )
@@ -540,8 +560,11 @@ class BLENDERTERRAIN_ROIProperties(bpy.types.PropertyGroup):
     imagery_gsd: EnumProperty(
         name="Imagery GSD",
         items=(
-            ("AUTO", "Auto", "Choose the finest safe GSD"),
-            ("NATIVE", "Native", "Preserve the selected product's native pixel spacing"),
+            ("AUTO", "Auto — Fit Area Size", "Choose the finest safe GSD"),
+            (
+                "NATIVE", "Native — Source Resolution",
+                "Preserve the selected product's native pixel spacing",
+            ),
             *tuple(
                 (str(value), f"{value} m", "Texture ground sample distance")
                 for value in (0.1, 0.25, 0.5, 1, 2, 5, 10)

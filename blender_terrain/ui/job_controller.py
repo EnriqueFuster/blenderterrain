@@ -47,7 +47,7 @@ from ..providers.registry import (
     supports_catalog_availability,
     supports_imagery_discovery,
 )
-from .properties import has_roi_input, requested_elevation_resolution
+from .properties import has_roi_input, requested_elevation_resolution, requested_imagery_options
 
 _POLL_INTERVAL_SECONDS = 0.25
 _TERMINAL_STATES = {
@@ -283,7 +283,7 @@ def _start_imagery_discovery_worker(context: bpy.types.Context, properties: Any)
 def _acquisition_job_from_properties(properties: Any, task_id: str) -> AcquisitionJob:
     region = RegionOfInterest.from_geojson_geometry(json.loads(properties.roi_geometry_json))
     plan = _acquisition_plan_from_properties(properties, region)
-    elevation_limit, imagery_limit = RESOURCE_PROFILES['BALANCED']
+    elevation_limit, imagery_limit = RESOURCE_PROFILES[properties.resource_profile]
     return AcquisitionJob(
         task_id,
         properties.import_id,
@@ -586,15 +586,21 @@ def _poll_active_job() -> float | None:
         return None
 
     changed = _apply_new_events(active, properties)
+    result_error = ""
     result_path = active.directory / "result.json"
     if result_path.is_file() and not active.result_applied:
         try:
             result = json.loads(result_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return _POLL_INTERVAL_SECONDS
-        _apply_result(active, properties, result)
-        active.result_applied = True
-        changed = True
+            if not isinstance(result, dict):
+                raise ValueError("Result must be a JSON object")
+            if result.get("state") not in _TERMINAL_STATES:
+                raise ValueError("Result has no valid terminal state")
+            _apply_result(active, properties, result)
+        except (BlenderTerrainError, OSError, ValueError, TypeError, KeyError) as exc:
+            result_error = f"Cannot read background result: {exc}"
+        else:
+            active.result_applied = True
+            changed = True
 
     if changed:
         _redraw_extension_ui()
@@ -608,7 +614,11 @@ def _poll_active_job() -> float | None:
         properties.active_job_mode = ""
         properties.job_state = JobState.INVALID_DATA.value
         properties.job_progress = 1.0
-        properties.job_message = f"Background worker stopped without a result (exit {return_code})"
+        properties.job_message = (
+            f"{result_error} (worker exit {return_code})" if result_error
+            else f"Background worker stopped without a result (exit {return_code})"
+        )
+        _redraw_extension_ui()
         _active_job = None
         return None
     return _POLL_INTERVAL_SECONDS
@@ -813,31 +823,18 @@ def _job_from_properties(task_id: str, import_id: str, properties: Any) -> Disco
         )
         local_imagery = (
             inspect_local_imagery(Path(bpy.path.abspath(properties.local_imagery_path)))
-            if properties.elevation_source == "LOCAL" and properties.use_local_imagery
+            if properties.elevation_source == "LOCAL" and properties.local_imagery_path.strip()
             else None
         )
-        elevation_limit, imagery_limit = RESOURCE_PROFILES['BALANCED']
+        elevation_limit, imagery_limit = RESOURCE_PROFILES[properties.resource_profile]
         return DiscoveryJob(
             task_id=task_id,
             import_id=import_id,
             bounds=region.bounds,
             product=properties.product,
             elevation_resolution_metres=requested_elevation_resolution(properties),
-            use_imagery=(
-                properties.imagery_product != "NONE"
-                if properties.elevation_source == "ONLINE"
-                else local_imagery is not None
-            ),
-            imagery_gsd_metres=(
-                None
-                if properties.elevation_source == "LOCAL" or properties.imagery_gsd == "AUTO"
-                else (
-                    load_bundled_catalog().product(properties.imagery_product)
-                    .capabilities.native_resolution_m
-                    if properties.imagery_gsd == "NATIVE"
-                    else float(properties.imagery_gsd)
-                )
-            ),
+            use_imagery=requested_imagery_options(properties)[0],
+            imagery_gsd_metres=requested_imagery_options(properties)[1],
             manual_tile_rows=(
                 properties.manual_tile_rows if properties.tiling_mode == "MANUAL" else None
             ),

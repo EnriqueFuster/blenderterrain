@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import TypedDict
 
+from ..catalog.loader import load_bundled_catalog
+from ..catalog.models import ProductRecord
 from ..errors import PlanningLimitExceeded, RasterAlignmentError, UserInputError
 from ..models import ProjectedBounds
 from .crs import (
@@ -36,6 +39,54 @@ RESOURCE_PROFILES = {
     "BALANCED": (MAX_ELEVATION_SAMPLES, MAX_IMAGERY_PIXELS),
     "LARGE": (67_108_864, 268_435_456),
 }
+
+
+class CatalogGridOptions(TypedDict):
+    native_resolution_override: float | None
+    use_global_utm: bool
+    working_crs_epsg: int | None
+
+
+def catalog_grid_options(
+    product: ProductRecord,
+    local_native_resolution: float | None = None,
+    local_epsg: int | None = None,
+) -> CatalogGridOptions:
+    """Share catalog grid policy between preview and confirmed execution.
+
+    Local raster metadata takes precedence over catalog defaults. Provider work
+    areas remain supplied by the registry rather than coupling this core to it.
+    """
+    return {
+        "native_resolution_override": (
+            product.capabilities.native_resolution_m
+            if local_native_resolution is None else local_native_resolution
+        ),
+        "use_global_utm": product.jurisdiction == "global" and local_epsg is None,
+        "working_crs_epsg": (
+            local_epsg if local_epsg is not None
+            else (None if product.wms is None else product.wms.crs_epsg)
+        ),
+    }
+
+
+def resolve_imagery_options(
+    product_id: str, resolution: str, *, local: bool = False, use_local: bool = False
+) -> tuple[bool, float | None]:
+    """Resolve imagery presence before inspecting any product or spacing value.
+
+    Local imagery keeps its inspected grid; Auto is resolved by the planner,
+    whereas Native requests the selected catalog product's actual spacing.
+    """
+    if local:
+        return use_local, None
+    if product_id == "NONE":
+        return False, None
+    if resolution == "AUTO":
+        return True, None
+    if resolution == "NATIVE":
+        return True, load_bundled_catalog().product(product_id).capabilities.native_resolution_m
+    return True, float(resolution)
 
 
 @dataclass(frozen=True, slots=True)
@@ -365,5 +416,9 @@ def _estimate_imagery(
     raise PlanningLimitExceeded(
         "Imagery output exceeds the safe texture limit even at 100 m GSD"
         if requested_gsd is None
-        else "Imagery output exceeds the safe texture limit; use Auto or a coarser GSD"
+        else (
+            f"Imagery output exceeds the safe texture limit: {estimate.pixel_count:,} pixels "
+            f"at {requested_gsd:g} m/pixel (limit {maximum_pixels:,}). "
+            "Use Auto, a coarser imagery resolution, or a smaller area"
+        )
     )

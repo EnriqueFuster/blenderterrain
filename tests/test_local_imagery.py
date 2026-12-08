@@ -12,6 +12,32 @@ from blender_terrain.errors import UserInputError
 from blender_terrain.models import ProjectedBounds
 
 
+@pytest.mark.parametrize("extension,sidecar", [
+    (".jpg", ".jgw"), (".tif", ".tfw"), (".bmp", ".bpw"), (".webp", ".wld"),
+])
+def test_accepts_local_image_formats_with_georeferencing(tmp_path, extension, sidecar):
+    from PIL import Image
+
+    path = tmp_path / ("ortho" + extension)
+    Image.new("RGB", (2, 3), (30, 80, 120)).save(path)
+    path.with_suffix(sidecar).write_text("1\n0\n0\n-1\n100.5\n200.5\n")
+    path.with_suffix(".prj").write_text(CRS.from_epsg(25830).to_wkt(), encoding="utf-8")
+    inspection = inspect_local_imagery(path)
+    assert inspection.bounds == ProjectedBounds(100, 198, 102, 201, 25830)
+    assert (inspection.width, inspection.height) == (2, 3)
+
+
+def test_accepts_embedded_geotiff_without_sidecars(tmp_path):
+    import numpy as np
+
+    from blender_terrain.io.geotiff import write_geotiff
+
+    path = tmp_path / "ortho.tif"
+    bounds = ProjectedBounds(100, 198, 102, 201, 25830)
+    write_geotiff(path, np.full((3, 2, 3), 80, np.uint8), bounds)
+    assert inspect_local_imagery(path).bounds == bounds
+
+
 def test_inspects_georeferenced_local_png(tmp_path: Path) -> None:
     path = tmp_path / "ortho.png"
     path.write_bytes(_png_file(2, 3))

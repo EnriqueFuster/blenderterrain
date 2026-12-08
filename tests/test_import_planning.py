@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import unittest
 
+import pytest
+
 from blender_terrain.core import BBoxWGS84
 from blender_terrain.core import create_import_plan as _create_import_plan
+from blender_terrain.core.planning import resolve_imagery_options
 from blender_terrain.errors import PlanningLimitExceeded, UserInputError
 from blender_terrain.models import ProjectedBounds
 from blender_terrain.providers.spain.cnig_models import DatasetProduct
@@ -300,3 +303,16 @@ class ImportPlanningTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@pytest.mark.parametrize("resolution", ["AUTO", "NATIVE", "0.5"])
+def test_absent_imagery_never_resolves_a_catalog_product(resolution):
+    assert resolve_imagery_options("NONE", resolution) == (False, None)
+
+
+def test_native_auto_explicit_and_local_imagery_options():
+    assert resolve_imagery_options("PNOA_MA", "NATIVE") == (True, 0.25)
+    assert resolve_imagery_options("PNOA_MA", "AUTO") == (True, None)
+    assert resolve_imagery_options("PNOA_MA", "0.5") == (True, 0.5)
+    assert resolve_imagery_options("NONE", "NATIVE", local=True, use_local=True) == (True, None)
+    assert resolve_imagery_options("PNOA_MA", "NATIVE", local=True) == (False, None)

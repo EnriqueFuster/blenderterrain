@@ -26,12 +26,13 @@ from ..core import (
     subdivision_risk_message,
 )
 from ..core.cache_inventory import clear_cache, inspect_cache
+from ..core.planning import catalog_grid_options
 from ..errors import BlenderTerrainError, UserInputError
 from ..io.roi_files import read_roi_file
 from ..io.roi_map_server import ROIMapSession
 from ..providers.registry import projected_work_areas, supports_catalog_availability
 from . import job_controller
-from .properties import requested_elevation_resolution
+from .properties import requested_elevation_resolution, requested_imagery_options
 from .terrain_bake import bake_and_merge_terrain
 from .terrain_builder import (
     collection_for_import,
@@ -212,7 +213,13 @@ class BLENDERTERRAIN_OT_open_roi_map(bpy.types.Operator):
         properties.roi_geometry_json = json.dumps(
             result.to_geojson_geometry(), separators=(",", ":")
         )
-        validation = bpy.ops.blender_terrain.validate_roi()
+        try:
+            validation = bpy.ops.blender_terrain.validate_roi()
+        except RuntimeError as exc:
+            # Blender raises after an operator reports ERROR. The map selection
+            # itself is valid and must remain available for adjusting the request.
+            self.report({"WARNING"}, properties.validation_message or str(exc))
+            return {"FINISHED"}
         if validation != {"FINISHED"}:
             return {"CANCELLED"}
         self.report({"INFO"}, "ROI received and validated from the browser map")
@@ -248,6 +255,7 @@ class BLENDERTERRAIN_OT_validate_roi(bpy.types.Operator):
         """Validate scene properties through the portable domain layer."""
 
         properties = context.scene.blender_terrain_roi
+        previous_validation_message = properties.validation_message
         try:
             local_inspection = None
             if properties.elevation_source == "LOCAL":
@@ -259,7 +267,7 @@ class BLENDERTERRAIN_OT_validate_roi(bpy.types.Operator):
                     RegionOfInterest.from_bbox(bounds).to_geojson_geometry(),
                     separators=(",", ":"),
                 )
-                if properties.use_local_imagery:
+                if properties.local_imagery_path.strip():
                     local_imagery = inspect_local_imagery(
                         Path(bpy.path.abspath(properties.local_imagery_path))
                     )
@@ -289,27 +297,18 @@ class BLENDERTERRAIN_OT_validate_roi(bpy.types.Operator):
                 raise UserInputError(
                     "The availability check found no coverage for this product and ROI"
                 )
-            elevation_limit, imagery_limit = RESOURCE_PROFILES['BALANCED']
+            elevation_limit, imagery_limit = RESOURCE_PROFILES[properties.resource_profile]
             if local_inspection is not None:
                 properties.local_native_resolution = local_inspection.native_resolution_metres
             plan = create_import_plan(
                 bounds=bounds,
                 product=properties.product,
                 elevation_resolution_metres=requested_elevation_resolution(properties),
+                # Local image dimensions are inspected separately, not estimated as WMS output.
                 use_imagery=(
-                    properties.imagery_product != "NONE"
-                    and properties.elevation_source == "ONLINE"
+                    requested_imagery_options(properties)[0] and local_inspection is None
                 ),
-                imagery_gsd_metres=(
-                    None
-                    if properties.imagery_gsd == "AUTO"
-                    else (
-                        load_bundled_catalog().product(properties.imagery_product)
-                        .capabilities.native_resolution_m
-                        if properties.imagery_gsd == "NATIVE"
-                        else float(properties.imagery_gsd)
-                    )
-                ),
+                imagery_gsd_metres=requested_imagery_options(properties)[1],
                 manual_tile_rows=(
                     properties.manual_tile_rows if properties.tiling_mode == "MANUAL" else None
                 ),
@@ -318,19 +317,13 @@ class BLENDERTERRAIN_OT_validate_roi(bpy.types.Operator):
                 ),
                 maximum_elevation_samples=elevation_limit,
                 maximum_imagery_pixels=imagery_limit,
-                native_resolution_override=(
-                    local_inspection.native_resolution_metres
-                    if local_inspection is not None
-                    else catalog_product.capabilities.native_resolution_m
+                **catalog_grid_options(
+                    catalog_product,
+                    None if local_inspection is None else local_inspection.native_resolution_metres,
+                    None if local_inspection is None else local_inspection.projected_bounds[0].epsg,
                 ),
                 projected_bounds_override=(
                     None if local_inspection is None else local_inspection.projected_bounds
-                ),
-                use_global_utm=catalog_product.jurisdiction == "global",
-                working_crs_epsg=(
-                    local_inspection.projected_bounds[0].epsg
-                    if local_inspection is not None
-                    else (None if catalog_product.wms is None else catalog_product.wms.crs_epsg)
                 ),
                 work_areas_override=(
                     None
@@ -363,10 +356,20 @@ class BLENDERTERRAIN_OT_validate_roi(bpy.types.Operator):
             properties.local_elevation_summary = ""
             properties.local_native_resolution = 0.0
             properties.local_imagery_summary = ""
+            properties.job_state = "INVALID_DATA"
+            properties.job_message = str(exc)
+            properties.job_progress = 0.0
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
 
         properties.is_valid = True
+        if (
+            properties.job_state == "INVALID_DATA"
+            and properties.job_message == previous_validation_message
+        ):
+            properties.job_state = ""
+            properties.job_message = ""
+            properties.job_progress = 0.0
         properties.validation_message = (
             "Local elevation rasters are valid"
             if local_inspection is not None
@@ -400,8 +403,8 @@ class BLENDERTERRAIN_OT_validate_roi(bpy.types.Operator):
         )
         properties.estimated_texture_gpu_mib = plan.estimated_imagery_decoded_bytes / (1024 * 1024)
         warnings = list(plan.warnings)
-        # if properties.resource_profile == "LARGE":
-        #     warnings.append("Large profile can exhaust system or GPU memory")
+        if properties.resource_profile == "LARGE":
+            warnings.append("Saved Large resource profile can exhaust system or GPU memory")
         properties.planning_warning = " | ".join(warnings)
         imagery_name = (
             ""
@@ -456,6 +459,7 @@ def _refresh_available_products(properties: object, bounds: BBoxWGS84) -> None:
     selected_imagery = current_imagery
     if current_imagery not in imagery_ids | {"NONE"} or (
         current_imagery == "NONE" and not had_imagery_candidates
+        and not properties.is_property_set("imagery_product")
     ):
         selected_imagery = (
             "NONE"

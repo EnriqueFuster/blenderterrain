@@ -28,6 +28,7 @@ from ..core import (
     process_elevation_tiles,
 )
 from ..core.acquisition import AcquiredRasterLayer, RasterAcquirer, acquire_plan_layers
+from ..core.planning import catalog_grid_options
 from ..errors import JobCancelled, NoCoverageError, UserInputError
 from ..providers.registry import (
     bathymetry_processor,
@@ -133,9 +134,7 @@ def prepare_confirmed_elevation(
         manual_tile_columns,
         maximum_elevation_samples=maximum_elevation_samples,
         maximum_imagery_pixels=maximum_imagery_pixels,
-        native_resolution_override=product.capabilities.native_resolution_m,
-        use_global_utm=product.jurisdiction == "global",
-        working_crs_epsg=None if product.wms is None else product.wms.crs_epsg,
+        **catalog_grid_options(product),
         work_areas_override=projected_work_areas(product, plan.request.roi),
         imagery_native_resolution_metres=(
             0.25 if imagery_selection is None

@@ -51,7 +51,7 @@ class BLENDERTERRAIN_PT_creation(bpy.types.Panel):
     bl_options: ClassVar[set[str]] = {"DEFAULT_CLOSED"}
 
     def draw_header(self, context: bpy.types.Context) -> None:
-        self.layout.label(icon="MESH_GRID")
+        self.layout.label(icon="VIEW_PERSPECTIVE")
 
     def draw(self, context: bpy.types.Context) -> None:
         _draw_creation_section(self.layout, context)
@@ -183,7 +183,7 @@ def _draw_data_section(layout: bpy.types.UILayout, context: bpy.types.Context) -
 def _draw_online_settings(layout: bpy.types.UILayout, properties: object) -> None:
     parent = layout
     elevation = parent.box()
-    elevation.label(text="Elevation", icon="MESH_GRID")
+    elevation.label(text="Elevation", icon="SEQ_HISTOGRAM")
     layout = elevation
     products_loaded = properties.available_product_ids_json != "[]"
     if products_loaded:
@@ -278,22 +278,15 @@ def _draw_online_settings(layout: bpy.types.UILayout, properties: object) -> Non
 
 def _draw_local_settings(layout: bpy.types.UILayout, properties: object) -> None:
     elevation = layout.box()
-    elevation.label(text="Elevation Raster (Required)", icon="IMAGE_DATA")
+    elevation.label(text="Elevation Raster (Required)", icon="SEQ_HISTOGRAM")
     elevation.prop(properties, "local_elevation_path", text="File or Folder")
     if properties.local_elevation_summary:
         elevation.label(text=properties.local_elevation_summary, icon="CHECKMARK")
-    elevation.prop(properties, "product", text="Elevation Model")
-    _draw_elevation_output_settings(elevation, properties)
     imagery = layout.box()
     imagery.label(text="Local Imagery (Optional)", icon="IMAGE_RGB")
-    imagery.prop(properties, "use_local_imagery")
-    if properties.use_local_imagery:
-        imagery.prop(properties, "local_imagery_path")
-        imagery.label(text="PNG + PGW/WLD + PRJ", icon="INFO")
-        if properties.local_imagery_summary:
-            imagery.label(text=properties.local_imagery_summary, icon="CHECKMARK")
-    else:
-        imagery.label(text="Blender's default material will be used", icon="INFO")
+    imagery.prop(properties, "local_imagery_path", text="Georeferenced Image")
+    if properties.local_imagery_summary:
+        imagery.label(text=properties.local_imagery_summary, icon="CHECKMARK")
     _draw_terrain_layout(layout, properties)
 
 

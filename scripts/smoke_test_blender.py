@@ -8,12 +8,130 @@ import math
 import struct
 import sys
 import zlib
+from contextlib import suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import uuid4
 
 import bpy
 import numpy as np
+
+
+def check_workflow_regressions(extension, controller):
+    properties = bpy.context.scene.blender_terrain_roi
+    properties.imagery_product = "NONE"
+    properties.imagery_gsd = "NATIVE"
+    assert bpy.ops.blender_terrain.validate_roi() == {"FINISHED"}
+    job = controller._job_from_properties(str(uuid4()), str(uuid4()), properties)
+    assert not job.use_imagery and job.imagery_gsd_metres is None
+    assert properties.selected_imagery_gsd == 0
+    properties.import_id = str(uuid4())
+    confirmed = controller._acquisition_job_from_properties(properties, str(uuid4()))
+    assert all(layer.kind.value != "imagery" for layer in confirmed.plan.request.layers)
+    assert confirmed.plan.request.layers[0].target_resolution_m == job.elevation_resolution_metres
+    for profile in ("CONSERVATIVE", "BALANCED", "LARGE"):
+        properties.resource_profile = profile
+        job = controller._job_from_properties(str(uuid4()), str(uuid4()), properties)
+        assert (job.maximum_elevation_samples, job.maximum_imagery_pixels) == (
+            extension.blender_terrain.core.RESOURCE_PROFILES[profile]
+        )
+    properties.resource_profile = "BALANCED"
+    properties.imagery_product = "PNOA_MA"
+    with TemporaryDirectory() as temporary:
+        directory = Path(temporary)
+        result = directory / "result.json"
+        process = SimpleNamespace(poll=lambda: None)
+        properties.last_job_path = str(directory / "job.json")
+        with patch.object(controller, "_apply_new_events", return_value=False), \
+             patch.object(controller, "_redraw_extension_ui"):
+            for content in ('{"state":', '[]', '{"state":[]}', None):
+                result.unlink(missing_ok=True)
+                if content is not None:
+                    result.write_text(content)
+                properties.job_active = True
+                controller._active_job = controller._ActiveJob(
+                    process, directory, bpy.context.scene.name, "DISCOVERY"
+                )
+                assert controller._poll_active_job() == 0.25
+                assert properties.job_active
+                process.poll = lambda: 0
+                assert controller._poll_active_job() is None
+                assert controller._active_job is None and not properties.job_active
+                assert properties.job_state == "INVALID_DATA"
+                assert properties.last_job_path == str(directory / "job.json")
+                assert result.exists() == (content is not None)
+                process.poll = lambda: None
+            result.write_text('{"state":"COMPLETE"}')
+            controller._active_job = controller._ActiveJob(
+                process, directory, bpy.context.scene.name, "DISCOVERY"
+            )
+            with patch.object(controller, "_apply_result") as applied:
+                assert controller._poll_active_job() == 0.25
+                applied.assert_called_once()
+                process.poll = lambda: 0
+                assert controller._poll_active_job() is None
+    properties.last_job_path = ""
+    properties.job_state = ""
+
+
+def check_map_validation_failure(extension):
+    operators = extension.blender_terrain.ui.operators
+    properties = bpy.context.scene.blender_terrain_roi
+    region = extension.blender_terrain.core.RegionOfInterest.from_bbox(
+        extension.blender_terrain.core.BBoxWGS84(-5.4, 35.1, -5.3, 35.2)
+    )
+    message = "Imagery output exceeds the safe texture limit; use Auto or a coarser GSD"
+
+    def invalid_request():
+        properties.validation_message = message
+        properties.is_valid = False
+        raise RuntimeError("Error: " + message)
+
+    session = SimpleNamespace(
+        finished=SimpleNamespace(is_set=lambda: True), cancelled=False,
+        result=region, close=lambda: None,
+    )
+    reports = []
+    operator = SimpleNamespace(
+        _finish=lambda context: None, report=lambda level, text: reports.append((level, text))
+    )
+    mock_bpy = SimpleNamespace(ops=SimpleNamespace(
+        blender_terrain=SimpleNamespace(validate_roi=invalid_request)
+    ))
+    operators._active_map_session = session
+    with patch.object(operators, "bpy", mock_bpy):
+        outcome = operators.BLENDERTERRAIN_OT_open_roi_map.modal(
+            operator, bpy.context, SimpleNamespace(type="TIMER")
+        )
+    assert outcome == {"FINISHED"}
+    assert json.loads(properties.roi_geometry_json) == region.to_geojson_geometry()
+    assert reports[-1] == ({"WARNING"}, message)
+    assert operators._active_map_session is None
+
+
+def check_morocco_preflight():
+    properties = bpy.context.scene.blender_terrain_roi
+    properties.roi_input_mode = "BOUNDING_BOX"
+    properties.west, properties.south = -7, 30
+    properties.east, properties.north = -6, 31
+    properties.elevation_resolution = "NATIVE"
+    properties.imagery_gsd = "NATIVE"
+    with suppress(RuntimeError):
+        bpy.ops.blender_terrain.validate_roi()
+    assert not properties.is_valid
+    assert properties.product in {"GEDTM30_V11", "COPERNICUS_GLO30_2021"}
+    assert properties.job_state == "INVALID_DATA"
+    assert "10 m/pixel" in properties.job_message
+    assert "67,108,864" in properties.job_message
+    assert (
+        properties.west, properties.south, properties.east, properties.north
+    ) == (-7, 30, -6, 31)
+    properties.imagery_gsd = "AUTO"
+    assert not properties.job_state
+    assert bpy.ops.blender_terrain.validate_roi() == {"FINISHED"}
+    assert properties.is_valid
 
 
 def main() -> None:
@@ -62,6 +180,17 @@ def main() -> None:
         properties.west, properties.south = -0.39, 39.46
         properties.east, properties.north = -0.37, 39.48
         properties.internal_update = False
+        if _cycle == 0:
+            check_workflow_regressions(extension, job_controller)
+            check_map_validation_failure(extension)
+            check_morocco_preflight()
+            properties.roi_input_mode = "BOUNDING_BOX"
+            properties.west, properties.south = -0.39, 39.46
+            properties.east, properties.north = -0.37, 39.48
+            properties.available_product_ids_json = "[]"
+            properties.available_imagery_product_ids_json = "[]"
+            properties.product = "MDT02"
+            properties.imagery_product = "PNOA_MA"
         # Broad regional smoke cases use Auto; Native is exercised on a small Swiss ROI.
         properties.elevation_resolution = 'AUTO'
         properties.imagery_gsd = 'AUTO'
@@ -356,11 +485,68 @@ def main() -> None:
         properties.elevation_source = "LOCAL"
         assert properties.elevation_source == "LOCAL"
         properties.elevation_source = "ONLINE"
+        if _cycle == 1:
+            check_local_imagery_formats(extension)
         extension.unregister()
         assert not any(class_type.is_registered for class_type in classes)
         assert not hasattr(bpy.types.Scene, "blender_terrain_roi")
         assert not job_controller.timer_is_registered()
     print("BlenderTerrain register/unregister smoke test passed")
+
+
+def check_local_imagery_formats(extension):
+    from PIL import Image
+    from pyproj import CRS
+
+    package = extension.blender_terrain
+    geotiff = importlib.import_module(f"{package.__name__}.io.geotiff")
+    storage = importlib.import_module(f"{package.__name__}.jobs.storage")
+    local = importlib.import_module(f"{package.__name__}.jobs.local")
+    bounds = package.models.ProjectedBounds(725000, 4370000, 725008, 4370008, 25830)
+    properties = bpy.context.scene.blender_terrain_roi
+    with TemporaryDirectory() as temporary:
+        directory = Path(temporary)
+        elevation = directory / "elevation.tif"
+        geotiff.write_geotiff(
+            elevation, np.arange(16, dtype=np.float32).reshape(4, 4), bounds, nodata=-9999
+        )
+        properties.elevation_source = "LOCAL"
+        properties.local_elevation_path = str(elevation)
+        properties.use_local_imagery = False
+        for suffix in (".png", ".jpg", ".tif", ".bmp", ".webp"):
+            image = directory / ("imagery" + suffix)
+            if suffix == ".tif":
+                geotiff.write_geotiff(image, np.full((8, 8, 3), 80, np.uint8), bounds)
+            else:
+                Image.new("RGB", (8, 8), (30, 80, 120)).save(image)
+                image.with_suffix(".wld").write_text("1\n0\n0\n-1\n725000.5\n4370007.5\n")
+                image.with_suffix(".prj").write_text(
+                    CRS.from_epsg(25830).to_wkt(), encoding="utf-8"
+                )
+            properties.local_imagery_path = str(image)
+            assert bpy.ops.blender_terrain.validate_roi() == {"FINISHED"}
+            task = str(uuid4())
+            job = package.ui.job_controller._job_from_properties(task, str(uuid4()), properties)
+            assert job.use_imagery and job.local_imagery_path == str(image)
+            path = directory / "jobs" / task / "job.json"
+            storage.write_discovery_job(path, job)
+            assert local.run_local_delivery_job(path).value == "COMPLETE"
+            result = path.with_name("result.json")
+            objects = package.ui.terrain_builder.create_terrain_objects(
+                bpy.context, result, 1.0, full_resolution_mesh=True
+            )
+            assert objects
+            assert any(
+                node.type == "TEX_IMAGE" and node.image and tuple(node.image.size) == (8, 8)
+                for obj in objects for material in obj.data.materials
+                for node in material.node_tree.nodes
+            ), suffix
+            exported = package.core.export_prepared_rasters(result, directory / "exports")
+            assert any("imagery" in p.name for p in exported.paths)
+            for obj in objects:
+                bpy.data.objects.remove(obj, do_unlink=True)
+        properties.local_imagery_path = ""
+        assert not package.ui.properties.requested_imagery_options(properties)[0]
 
 
 def _smoke_terrain_operator(

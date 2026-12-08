@@ -120,8 +120,8 @@ def create_terrain_objects(
     collection["blender_terrain_attribution"] = str(
         provenance.get("attribution", provenance["source"])
     )
-    collection["blender_terrain_data_policy_url"] = provenance["data_policy_url"]
-    collection["blender_terrain_data_license"] = provenance["license"]
+    collection["blender_terrain_data_policy_url"] = provenance["data_policy_url"] or ""
+    collection["blender_terrain_data_license"] = provenance["license"] or ""
     collection["blender_terrain_retrieved_at_utc"] = provenance["retrieved_at_utc"]
     collection["blender_terrain_vertical_scale"] = vertical_scale
     collection["blender_terrain_strength_multiplier"] = 1.0
@@ -645,8 +645,8 @@ def _parse_manifest(
             or not isinstance(request["elevation_resolution_metres"], (int, float))
             or not isinstance(request["use_imagery"], bool)
             or not isinstance(provenance["source"], str)
-            or not isinstance(provenance["data_policy_url"], str)
-            or not isinstance(provenance["license"], str)
+            or not isinstance(provenance["data_policy_url"], (str, type(None)))
+            or not isinstance(provenance["license"], (str, type(None)))
             or not isinstance(provenance["retrieved_at_utc"], str)
         ):
             raise TypeError
