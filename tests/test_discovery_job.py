@@ -199,6 +199,18 @@ class DiscoveryJobStorageTests(unittest.TestCase):
 
 
 class DiscoveryWorkerTests(unittest.TestCase):
+    def test_source_discovery_is_independent_of_output_pixel_budget(self) -> None:
+        with TemporaryDirectory() as temporary_directory:
+            path = Path(temporary_directory) / "job.json"
+            requested = replace(
+                job(), elevation_resolution_metres=2.0, use_imagery=True,
+                imagery_gsd_metres=0.25, maximum_elevation_samples=10_000,
+                maximum_imagery_pixels=1,
+            )
+            write_discovery_job(path, requested)
+            self.assertEqual(run_discovery_job(path, FakeProvider), JobState.COMPLETE)
+            self.assertEqual(read_discovery_job(path), requested)
+
     def test_checks_availability_for_every_elevation_product(self) -> None:
         with TemporaryDirectory() as temporary_directory:
             directory = Path(temporary_directory)

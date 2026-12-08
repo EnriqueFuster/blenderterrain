@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 from ..errors import PlanningLimitExceeded
 from ..models import ProjectedBounds
 from .grid import align_projected_grid, tile_grid
-from .planning import PLANNING_WMS_TILE_DIMENSION, ImportPlan
+from .planning import MAX_OUTPUT_TILES, ImportPlan, texture_tile_dimension
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,9 +47,16 @@ def plan_texture_tiles(
             "Texture filename prefix must contain only letters, numbers, or underscores"
         )
     requests: list[ImageryTileRequest] = []
+    dimension = texture_tile_dimension(plan.maximum_imagery_pixels)
     for zone_index, elevation_grid in enumerate(plan.grids):
         grid = align_projected_grid(elevation_grid.bounds, plan.imagery.gsd_metres)
-        for tile in tile_grid(grid, PLANNING_WMS_TILE_DIMENSION):
+        count = math.ceil(grid.rows / dimension) * math.ceil(grid.columns / dimension)
+        if len(requests) + count > MAX_OUTPUT_TILES:
+            raise PlanningLimitExceeded(
+                f"This output needs more than {MAX_OUTPUT_TILES:,} texture tiles. "
+                "Process the area in separate jobs to preserve this resolution."
+            )
+        for tile in tile_grid(grid, dimension):
             requests.append(
                 ImageryTileRequest(
                     zone_index=zone_index,
@@ -61,13 +69,6 @@ def plan_texture_tiles(
                     filename_prefix=filename_prefix,
                 )
             )
-    exact_pixels = sum(request.width * request.height for request in requests)
-    if exact_pixels > plan.maximum_imagery_pixels:
-        raise PlanningLimitExceeded(
-            "Exact projected texture output requires "
-            f"{exact_pixels:,} pixels but the selected resource profile allows "
-            f"{plan.maximum_imagery_pixels:,}; use a coarser imagery resolution"
-        )
     return tuple(requests)
 
 

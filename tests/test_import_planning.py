@@ -23,6 +23,17 @@ def create_import_plan(*args: object, **kwargs: object):
 
 
 class ImportPlanningTests(unittest.TestCase):
+    def test_native_asturias_preserves_both_resolutions_above_auto_budgets(self) -> None:
+        plan = create_import_plan(
+            BBoxWGS84(-5.635300, 42.961071, -5.516510, 43.027702),
+            DatasetProduct.MDS02, 2.0, True, 0.25,
+        )
+        self.assertEqual(plan.elevation_resolution_metres, 2.0)
+        self.assertEqual(plan.imagery.gsd_metres, 0.25)
+        self.assertGreater(plan.elevation_sample_count, 16_777_216)
+        self.assertGreater(plan.imagery.pixel_count, 67_108_864)
+        self.assertTrue(plan.warnings)
+
     def test_native_swissimage_accepts_blender_float_precision(self) -> None:
         plan = _create_import_plan(
             BBoxWGS84(7.4215, 46.9361, 7.4220, 46.9366),
@@ -133,14 +144,19 @@ class ImportPlanningTests(unittest.TestCase):
         self.assertEqual(plan.imagery.gsd_metres, 0.5)
         self.assertEqual(plan.imagery.tile_count, 2)
 
-    def test_rejects_an_unsafe_manual_resolution(self) -> None:
-        with self.assertRaises(PlanningLimitExceeded):
-            create_import_plan(
-                BBoxWGS84(-4.0, 39.0, -3.0, 40.0),
-                DatasetProduct.MDT02,
-                2.0,
-                False,
-                None,
+    def test_explicit_resolution_is_preserved_in_bounded_terrain_tiles(self) -> None:
+        plan = create_import_plan(
+            BBoxWGS84(-4.0, 39.0, -3.0, 40.0), DatasetProduct.MDT02, 2.0, False, None,
+        )
+        self.assertEqual(plan.elevation_resolution_metres, 2.0)
+        self.assertTrue(all(tile.columns <= 512 and tile.rows <= 512
+                            for tile in plan.tiles_for_grid(0)))
+
+    def test_extreme_native_request_does_not_allocate_unbounded_tile_lists(self) -> None:
+        with self.assertRaisesRegex(PlanningLimitExceeded, "separate jobs"):
+            _create_import_plan(
+                BBoxWGS84(-5, 35, 5, 45), "MDS50CM", 0.5, False, None,
+                native_resolution_override=0.5, working_crs_epsg=25830,
             )
 
     def test_requires_native_resolution_from_the_data_source(self) -> None:
@@ -230,17 +246,17 @@ class ImportPlanningTests(unittest.TestCase):
     def test_large_profile_accepts_more_imagery_pixels(self) -> None:
         bounds = BBoxWGS84(-0.39, 39.46, -0.34, 39.51)
 
-        with self.assertRaises(PlanningLimitExceeded):
-            create_import_plan(
-                bounds, DatasetProduct.MDT02, 20.0, True, 0.5,
-                maximum_imagery_pixels=16_777_216,
-            )
+        conservative = create_import_plan(
+            bounds, DatasetProduct.MDT02, 20.0, True, None,
+            maximum_imagery_pixels=16_777_216,
+        )
         plan = create_import_plan(
-            bounds, DatasetProduct.MDT02, 20.0, True, 0.5,
+            bounds, DatasetProduct.MDT02, 20.0, True, None,
             maximum_imagery_pixels=268_435_456,
         )
 
         self.assertIsNotNone(plan.imagery)
+        self.assertGreater(conservative.imagery.gsd_metres, plan.imagery.gsd_metres)
 
     def test_global_imagery_auto_coarsens_from_native_resolution(self) -> None:
         plan = create_import_plan(
