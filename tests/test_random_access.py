@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from email.message import Message
 from io import BytesIO
 from pathlib import Path
+from threading import Event, Lock
 from urllib.error import HTTPError
 from urllib.request import Request
 
@@ -104,6 +106,78 @@ def test_batches_adjacent_ranges_and_reuses_cached_bytes(tmp_path: Path) -> None
     calls = len(opener.calls)
     assert reader.read(8_000, 90_000) == payload[8_000:98_000]
     assert len(opener.calls) == calls
+
+
+def test_reads_multiple_ranges_without_fetching_gaps_or_shared_blocks_twice(tmp_path: Path) -> None:
+    payload = bytes(range(256)) * 1024
+    opener = BytesRangeOpener(payload)
+    reader = HttpRangeReader(
+        "https://data.example.test/global.tif", tmp_path,
+        allowed_hosts=frozenset({"data.example.test"}),
+        maximum_source_bytes=len(payload), block_bytes=16_384, opener=opener,
+    )
+    opener.calls.clear()
+    ranges = ((20_000, 20_000), (35_000, 5_000), (150_000, 10_000))
+    actual = reader.read_ranges(ranges)
+    assert actual == tuple(payload[start:start + length] for start, length in ranges)
+    assert sorted(opener.calls) == [(16_384, 49_151), (147_456, 163_839)]
+    opener.calls.clear()
+    assert reader.read_ranges(ranges) == actual
+    assert opener.calls == []
+
+
+def test_parallel_range_transfers_share_a_four_connection_limit(tmp_path: Path) -> None:
+    payload = bytes(range(256)) * 16_384
+    four_active = Event()
+    release = Event()
+    lock = Lock()
+    counts = {"active": 0, "peak": 0}
+
+    class BlockingResponse(RangeResponse):
+        def read(self, size=-1):
+            with lock:
+                counts["active"] += 1
+                counts["peak"] = max(counts["peak"], counts["active"])
+                if counts["active"] == 4:
+                    four_active.set()
+            try:
+                assert release.wait(5), "Test did not release the transfers"
+                return super().read(size)
+            finally:
+                with lock:
+                    counts["active"] -= 1
+
+    class BlockingOpener(BytesRangeOpener):
+        blocking = False
+
+        def open(self, request, timeout):
+            response = super().open(request, timeout)
+            if not self.blocking:
+                return response
+            start = int(request.get_header("Range")[6:].split("-", maxsplit=1)[0])
+            return BlockingResponse(response.getvalue(), start, len(payload))
+
+    opener = BlockingOpener(payload)
+    readers = [
+        HttpRangeReader(
+            f"https://data.example.test/{index}.tif", tmp_path,
+            allowed_hosts=frozenset({"data.example.test"}),
+            maximum_source_bytes=len(payload), opener=opener,
+        )
+        for index in range(2)
+    ]
+    opener.blocking = True
+    ranges = ((65_536, len(payload) - 65_536),)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [executor.submit(reader.read_ranges, ranges) for reader in readers]
+        try:
+            assert four_active.wait(5), "Independent transfers did not overlap"
+            assert counts["active"] == 4
+        finally:
+            release.set()
+        for future in futures:
+            assert future.result() == (payload[65_536:],)
+    assert counts["peak"] == 4
 
 
 def test_range_batches_are_bounded_and_do_not_redownload_cached_gaps(tmp_path: Path) -> None:

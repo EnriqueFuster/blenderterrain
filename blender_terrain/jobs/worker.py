@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
+from time import perf_counter
 
 import numpy as np
 
@@ -59,6 +60,10 @@ def run_confirmed_acquisition_job(
 ) -> JobState:
     """Execute a persisted confirmed elevation plan and publish Blender-ready output."""
 
+    started_at = perf_counter()
+    stage_started_at = started_at
+    current_stage = "validation"
+    timings: dict[str, float] = {}
     events_path = job_path.with_name("events.jsonl")
     result_path = job_path.with_name("result.json")
     sequence = 0
@@ -98,6 +103,12 @@ def run_confirmed_acquisition_job(
             cursor = end
 
         def stage_progress(name: str, fraction: float) -> float:
+            nonlocal current_stage, stage_started_at
+            if name != current_stage:
+                now = perf_counter()
+                timings[current_stage] = timings.get(current_stage, 0.0) + now - stage_started_at
+                current_stage = name
+                stage_started_at = now
             start, end = stage_ranges[name]
             return start + (end - start) * min(1.0, max(0.0, fraction))
 
@@ -260,6 +271,14 @@ def run_confirmed_acquisition_job(
             bathymetry_payload,
             imagery_unavailable,
         )
+        finished_at = perf_counter()
+        timings[current_stage] = (
+            timings.get(current_stage, 0.0) + finished_at - stage_started_at
+        )
+        # Acquisition stages include source decoding and cache IO, not just HTTP.
+        result_payload["timings_seconds"] = {
+            **timings, "total": finished_at - started_at,
+        }
         write_result(result_path, result_payload)
         emit(
             final_state,

@@ -244,7 +244,10 @@ def test_acquires_bounded_swisstopo_elevation_window_and_reuses_cache(tmp_path: 
         nodata=-9999.0,
         read_bounds=lambda bounds: (np.full((200, 200), 512.5, np.float32), exact),
     )
+    reader_paths = []
+
     def reader_factory(asset, target):
+        reader_paths.append(target)
         return source
 
     acquirer = SwisstopoElevationAcquirer(
@@ -273,6 +276,17 @@ def test_acquires_bounded_swisstopo_elevation_window_and_reuses_cache(tmp_path: 
     assert reader.georeference.pixel_width == 0.5
     assert np.all(np.load(acquired.paths[0]) == 512.5)
     assert acquired.auxiliary_paths[0].name == "source_manifest.json"
+
+    with patch(
+        "blender_terrain.providers.switzerland.swisstopo.project_swiss_roi",
+        return_value=exact,
+    ):
+        acquirer.acquire(
+            selection, LayerRequest(DatasetKind.DTM, 0.5),
+            BBoxWGS84(8.539, 47.369, 8.5401, 47.3701), tmp_path,
+        )
+    assert len(reader_paths) == 2
+    assert reader_paths[0] == reader_paths[1]
 
 
 def test_swisstopo_acquirer_rejects_imagery_selection_before_discovery(tmp_path: Path) -> None:

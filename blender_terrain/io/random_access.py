@@ -8,6 +8,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+from threading import BoundedSemaphore
 from typing import Any, Protocol
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -19,6 +20,8 @@ from . import HTTP_USER_AGENT
 from .atomic import finalize_part
 
 _CONTENT_RANGE = re.compile(r"bytes (\d+)-(\d+)/(\d+)")
+# A shared cap prevents nested or simultaneous readers from multiplying requests.
+_HTTP_CONNECTIONS = BoundedSemaphore(4)
 
 
 class RandomAccessReader(Protocol):
@@ -140,14 +143,22 @@ class HttpRangeReader:
         self._store_block(0, first)
 
     def read(self, offset: int, length: int) -> bytes:
-        _validate_range(offset, length, self.size)
-        first_block = offset // self._block_bytes
-        last_block = (offset + length - 1) // self._block_bytes
+        return self.read_ranges(((offset, length),))[0]
+
+    def read_ranges(self, ranges: tuple[tuple[int, int], ...]) -> tuple[bytes, ...]:
+        """Fetch independent ranges together, sharing blocks and preserving order."""
+
+        required_blocks: set[int] = set()
+        for offset, length in ranges:
+            _validate_range(offset, length, self.size)
+            first = offset // self._block_bytes
+            last = (offset + length - 1) // self._block_bytes
+            required_blocks.update(range(first, last + 1))
         blocks: dict[int, bytes] = {}
         batches: list[list[int]] = []
         # Merge adjacent misses to amortize HTTP/TLS latency without overfetching.
         maximum_batch_blocks = max(1, 1_048_576 // self._block_bytes)
-        for index in range(first_block, last_block + 1):
+        for index in sorted(required_blocks):
             path = self._block_path(index)
             expected = min(self._block_bytes, self.size - index * self._block_bytes)
             if path.is_file() and path.stat().st_size == expected:
@@ -165,9 +176,14 @@ class HttpRangeReader:
                     blocks.update(fetched)
         elif batches:
             blocks.update(self._fetch_blocks(batches[0]))
-        payload = bytearray().join(blocks[index] for index in range(first_block, last_block + 1))
-        relative = offset - first_block * self._block_bytes
-        return bytes(payload[relative : relative + length])
+        outputs = []
+        for offset, length in ranges:
+            first = offset // self._block_bytes
+            last = (offset + length - 1) // self._block_bytes
+            payload = b"".join(blocks[index] for index in range(first, last + 1))
+            relative = offset - first * self._block_bytes
+            outputs.append(payload[relative : relative + length])
+        return tuple(outputs)
 
     def _fetch_blocks(self, indices: list[int]) -> dict[int, bytes]:
         offset = indices[0] * self._block_bytes
@@ -192,7 +208,9 @@ class HttpRangeReader:
             },
         )
         try:
-            with self._opener.open(request, timeout=self._timeout_seconds) as response:
+            with _HTTP_CONNECTIONS, self._opener.open(
+                request, timeout=self._timeout_seconds
+            ) as response:
                 status = getattr(response, "status", None)
                 content_range = response.headers.get("Content-Range", "")
                 match = _CONTENT_RANGE.fullmatch(content_range)

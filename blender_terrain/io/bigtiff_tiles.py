@@ -13,8 +13,11 @@ import math
 import re
 import struct
 import zlib
+from collections import OrderedDict
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
+from threading import Lock
 from typing import Any, Final
 
 import numpy as np
@@ -22,7 +25,7 @@ from numpy.typing import NDArray
 
 from ..errors import RasterFormatError
 from ..models import ProjectedBounds
-from .random_access import LocalRandomAccessReader, RandomAccessReader
+from .random_access import HttpRangeReader, LocalRandomAccessReader, RandomAccessReader
 
 _TYPE_SIZES: Final = {1: 1, 2: 1, 3: 2, 4: 4, 7: 1, 12: 8, 16: 8}
 _NUMERIC_FORMATS: Final = {1: "B", 3: "H", 4: "I", 12: "d", 16: "Q"}
@@ -56,6 +59,33 @@ _PROJECTED_CRS_TYPE: Final = 3072
 DEFAULT_FLOAT_NODATA: Final = -3.4028234663852886e38
 
 TagValue = tuple[int | float, ...] | str | bytes
+
+# One process-wide budget, rather than a separate allocation for every source.
+_MAX_DECODED_CACHE_BYTES = 32 * 1_048_576
+_DECODED_TILES: OrderedDict[tuple[object, int, int], NDArray[np.float32]] = OrderedDict()
+_DECODED_TILES_LOCK = Lock()
+
+
+def _cached_tile(key: tuple[object, int, int]) -> NDArray[np.float32] | None:
+    with _DECODED_TILES_LOCK:
+        tile = _DECODED_TILES.get(key)
+        if tile is not None:
+            _DECODED_TILES.move_to_end(key)
+        return tile
+
+
+def _cache_tile(key: tuple[object, int, int], tile: NDArray[np.float32]) -> None:
+    if tile.nbytes > _MAX_DECODED_CACHE_BYTES:
+        return
+    tile.flags.writeable = False
+    with _DECODED_TILES_LOCK:
+        _DECODED_TILES[key] = tile
+        _DECODED_TILES.move_to_end(key)
+        while (
+            sum(value.nbytes for value in _DECODED_TILES.values()) > _MAX_DECODED_CACHE_BYTES
+            or len(_DECODED_TILES) > 128
+        ):
+            _DECODED_TILES.popitem(last=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,6 +199,8 @@ class BigTiffFloatTileReader:
     """Read supported compressed numeric samples as Float32 values."""
 
     def __init__(self, path: Path | RandomAccessReader) -> None:
+        # A token isolates reader lifetimes without retaining the reader or file.
+        self._cache_token = object()
         self._source = LocalRandomAccessReader.open(path) if isinstance(path, Path) else path
         self._file_size = self._source.size
         self._byte_order, first_ifd_offset = self._read_header()
@@ -192,6 +224,16 @@ class BigTiffFloatTileReader:
             or len(self._tile_byte_counts) != expected_tiles
         ):
             raise RasterFormatError("TIFF tile index does not match its image dimensions")
+        decoded_tile_bytes = (
+            self.layout.tile_width * self.layout.tile_height * self._samples_per_pixel * 4
+        )
+        self._tile_batch_size = 1
+        if isinstance(self._source, HttpRangeReader):
+            self._tile_batch_size = max(1, min(
+                4,
+                16 * 1_048_576 // decoded_tile_bytes,
+                4 * 1_048_576 // max(1, max(self._tile_byte_counts)),
+            ))
 
     @property
     def nodata(self) -> float:
@@ -206,6 +248,10 @@ class BigTiffFloatTileReader:
     def read_tile(self, row: int, column: int) -> NDArray[np.float32]:
         """Return one image tile cropped to valid pixels at its outer edges."""
 
+        # Public arrays stay writable without allowing mutations of cached data.
+        return self._read_tile_batch(((row, column),))[0].copy()
+
+    def _tile_range(self, row: int, column: int) -> tuple[int, int]:
         if not (0 <= row < self.layout.tile_rows and 0 <= column < self.layout.tile_columns):
             raise IndexError("Tile coordinates are outside the image")
         index = row * self.layout.tile_columns + column
@@ -213,9 +259,28 @@ class BigTiffFloatTileReader:
         byte_count = self._tile_byte_counts[index]
         if offset < 0 or byte_count <= 0 or offset + byte_count > self._file_size:
             raise RasterFormatError("TIFF tile points outside the source file")
+        return offset, byte_count
 
-        compressed = self._source.read(offset, byte_count)
-        if len(compressed) != byte_count:
+    def _read_tile_batch(
+        self, coordinates: tuple[tuple[int, int], ...]
+    ) -> tuple[NDArray[np.float32], ...]:
+        tiles = [_cached_tile((self._cache_token, row, column)) for row, column in coordinates]
+        missing = [index for index, tile in enumerate(tiles) if tile is None]
+        ranges = tuple(self._tile_range(*coordinates[index]) for index in missing)
+        payloads = (
+            self._source.read_ranges(ranges)
+            if isinstance(self._source, HttpRangeReader)
+            else tuple(self._source.read(offset, length) for offset, length in ranges)
+        )
+        for index, payload in zip(missing, payloads, strict=True):
+            row, column = coordinates[index]
+            tile = self._decode_tile(row, column, payload)
+            _cache_tile((self._cache_token, row, column), tile)
+            tiles[index] = tile
+        return tuple(tile for tile in tiles if tile is not None)
+
+    def _decode_tile(self, row: int, column: int, compressed: bytes) -> NDArray[np.float32]:
+        if len(compressed) != self._tile_range(row, column)[1]:
             raise RasterFormatError("TIFF tile is truncated")
 
         expected_bytes = (
@@ -315,11 +380,17 @@ class BigTiffFloatTileReader:
         last_tile_row = (row + height - 1) // self.layout.tile_height
         first_tile_column = column // self.layout.tile_width
         last_tile_column = (column + width - 1) // self.layout.tile_width
-        for tile_row in range(first_tile_row, last_tile_row + 1):
-            tile_top = tile_row * self.layout.tile_height
-            for tile_column in range(first_tile_column, last_tile_column + 1):
+        coordinates = (
+            (tile_row, tile_column)
+            for tile_row in range(first_tile_row, last_tile_row + 1)
+            for tile_column in range(first_tile_column, last_tile_column + 1)
+        )
+        while batch := tuple(islice(coordinates, self._tile_batch_size)):
+            for (tile_row, tile_column), tile in zip(
+                batch, self._read_tile_batch(batch), strict=True
+            ):
+                tile_top = tile_row * self.layout.tile_height
                 tile_left = tile_column * self.layout.tile_width
-                tile = self.read_tile(tile_row, tile_column)
                 intersection_top = max(row, tile_top)
                 intersection_left = max(column, tile_left)
                 intersection_bottom = min(row + height, tile_top + tile.shape[0])

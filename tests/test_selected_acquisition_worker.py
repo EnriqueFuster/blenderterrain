@@ -66,7 +66,7 @@ class Acquirer:
         )
 
 
-def test_worker_constructs_only_adapters_locked_in_the_plan(tmp_path: Path) -> None:
+def test_worker_constructs_only_adapters_locked_in_the_plan(tmp_path: Path, monkeypatch) -> None:
     catalog = load_bundled_catalog()
     product = catalog.product("COPERNICUS_GLO30_2021")
     catalog = Catalog(
@@ -93,9 +93,11 @@ def test_worker_constructs_only_adapters_locked_in_the_plan(tmp_path: Path) -> N
     )
     requested: list[tuple[str, ...]] = []
     acquirer = Acquirer()
+    clock = {"seconds": 0.0}
 
     def factory(provider_ids: tuple[str, ...]) -> dict[str, RasterAcquirer]:
         requested.append(provider_ids)
+        clock["seconds"] += 2.0
         return {"copernicus_dem": acquirer}
 
     result = acquire_confirmed_sources(plan, tmp_path, acquirer_factory=factory)
@@ -138,6 +140,9 @@ def test_worker_constructs_only_adapters_locked_in_the_plan(tmp_path: Path) -> N
     def terrain_processor(paths, import_plan, progress_callback=None, **kwargs):
         tile = import_plan.tiles_for_grid(0)[0]
         if progress_callback is not None:
+            progress_callback(0, 1)
+        clock["seconds"] += 3.0
+        if progress_callback is not None:
             progress_callback(1, 1)
         return (
             ProcessedElevationTile(
@@ -151,6 +156,7 @@ def test_worker_constructs_only_adapters_locked_in_the_plan(tmp_path: Path) -> N
             ),
         )
 
+    monkeypatch.setattr("blender_terrain.jobs.worker.perf_counter", lambda: clock["seconds"])
     state = run_confirmed_acquisition_job(
         job_path,
         acquirer_factory=factory,
@@ -161,6 +167,10 @@ def test_worker_constructs_only_adapters_locked_in_the_plan(tmp_path: Path) -> N
     assert state.value == "COMPLETE"
     assert payload["request"]["product"] == "COPERNICUS_GLO30_2021"
     assert Path(payload["processed_elevation"][0]["path"]).is_file()
+    assert payload["timings_seconds"]["total"] == 5.0
+    assert payload["timings_seconds"]["elevation_download"] == 2.0
+    assert payload["timings_seconds"]["elevation_process"] == 3.0
+    assert payload["timings_seconds"]["output"] == 0.0
 
 
 def test_worker_delivers_independently_selected_elevation_bathymetry_and_imagery(

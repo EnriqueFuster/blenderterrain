@@ -40,7 +40,6 @@ from ...errors import (
     RasterFormatError,
 )
 from ...io import HTTP_USER_AGENT
-from ...io.atomic import finalize_part
 from ...io.bigtiff_tiles import BigTiffFloatTileReader, open_float_tile_reader
 from ...io.elevation_window import elevation_window_is_valid, write_elevation_window
 from ...io.random_access import HttpRangeReader
@@ -314,7 +313,10 @@ class SwisstopoElevationAcquirer:
             path = target / f"{hashlib.sha256(identity.encode()).hexdigest()[:20]}.npy"
             cached = elevation_window_is_valid(path)
             if not cached:
-                reader = self._reader_factory(asset, target / "ranges" / path.stem)
+                reader = self._reader_factory(
+                    asset,
+                    cache_directory / selection.provider_id / product.id / "ranges" / path.stem,
+                )
                 _validate_elevation_reader(reader, asset)
                 overlap = intersect_projected_bounds(
                     projected_roi, raster_reader_bounds(reader)
@@ -482,6 +484,12 @@ def write_swisstopo_manifest(
     }
     if vertical_reference is not None:
         payload["vertical_reference"] = vertical_reference
+    write_swisstopo_json(path, payload)
+
+
+def write_swisstopo_json(path: Path, payload: dict[str, Any]) -> None:
+    """Atomically publish provider metadata, including replaceable cache indexes."""
+
     encoded = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
     if path.is_file() and path.read_bytes() == encoded:
         return
@@ -493,9 +501,7 @@ def write_swisstopo_manifest(
             stream.write(encoded)
             stream.flush()
             os.fsync(stream.fileno())
-        if path.exists():
-            path.unlink()
-        finalize_part(part, path)
+        os.replace(part, path)
     except BaseException:
         part.unlink(missing_ok=True)
         raise

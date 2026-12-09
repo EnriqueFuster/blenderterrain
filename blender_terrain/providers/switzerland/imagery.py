@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Callable
 from pathlib import Path
+from time import perf_counter
 from typing import Any, Protocol
 
 import numpy as np
@@ -44,6 +46,7 @@ from .swisstopo import (
     raster_reader_bounds,
     select_latest_swisstopo_items,
     select_swisstopo_asset,
+    write_swisstopo_json,
     write_swisstopo_manifest,
 )
 
@@ -111,6 +114,8 @@ class SwisstopoImageryAcquirer:
         progress_callback: Callable[[TransferProgress], None] | None = None,
         cancellation_requested: Callable[[], bool] = lambda: False,
     ) -> AcquiredRasterLayer:
+        started = perf_counter()
+        timings = {"source_read_decode": 0.0, "window_write": 0.0}
         product = self._catalog.product(selection.product_id)
         if (
             product.id != PRODUCT_ID
@@ -128,13 +133,15 @@ class SwisstopoImageryAcquirer:
         )
         if not items:
             raise NoCoverageError("SWISSIMAGE has no STAC items for the ROI")
+        timings["discovery"] = perf_counter() - started
 
         key = hashlib.sha256(
             f"imagery-v3|{roi}|{request.target_resolution_m}".encode()
         ).hexdigest()[:20]
         target = cache_directory / selection.provider_id / product.id / key
         projected_roi = project_swiss_roi(roi)
-        tasks: list[tuple[_ImageryReader, PixelWindow, Path, int]] = []
+        tasks: list[tuple[_ImageryReader | None, PixelWindow | None, Path, int]] = []
+        window_indexes: dict[Path, list[str]] = {}
         used: list[tuple[SwisstopoItem, SwisstopoAsset]] = []
         for item in items:
             if cancellation_requested():
@@ -142,30 +149,46 @@ class SwisstopoImageryAcquirer:
             asset = select_swisstopo_asset(item, request.target_resolution_m)
             identity = f"{item.id}|{asset.sha256}"
             stem = hashlib.sha256(identity.encode()).hexdigest()[:20]
-            reader = self._reader_factory(asset, target / "ranges" / stem)
-            _validate_imagery_reader(reader, asset)
+            index_path = target / f"{stem}.windows.json"
+            cached_paths = _cached_windows(index_path, stem)
+            if cached_paths:
+                tasks.extend((None, None, path, 1) for path in cached_paths)
+                used.append((item, asset))
+                continue
+            # Raw bytes belong to an immutable asset, not to an ROI or output grid.
+            source_reader = self._reader_factory(
+                asset, cache_directory / selection.provider_id / product.id / "ranges" / stem
+            )
+            _validate_imagery_reader(source_reader, asset)
             overlap = intersect_projected_bounds(
-                projected_roi, raster_reader_bounds(reader)
+                projected_roi, raster_reader_bounds(source_reader)
             )
             if overlap is None:
                 continue
-            reduction = _reduction_factor(reader, asset, request.target_resolution_m)
-            source_window = _aligned_source_window(reader, overlap, reduction)
-            for part, window in enumerate(
+            reduction = _reduction_factor(source_reader, asset, request.target_resolution_m)
+            source_window = _aligned_source_window(source_reader, overlap, reduction)
+            names = []
+            for part, source_part in enumerate(
                 split_pixel_window(
                     source_window, _MAXIMUM_WINDOW_PIXELS, alignment=reduction
                 )
             ):
+                path = target / f"{stem}_{reduction}_{part:03d}.npy"
+                names.append(path.name)
                 tasks.append(
                     (
-                        reader,
-                        window,
-                        target / f"{stem}_{reduction}_{part:03d}.npy",
+                        source_reader,
+                        source_part,
+                        path,
                         reduction,
                     )
                 )
+            window_indexes[index_path] = names
             used.append((item, asset))
 
+        timings["planning_and_cache_check"] = (
+            perf_counter() - started - timings["discovery"]
+        )
         paths: list[Path] = []
         cached_count = 0
         for index, (reader, window, path, reduction) in enumerate(tasks, start=1):
@@ -173,6 +196,9 @@ class SwisstopoImageryAcquirer:
                 raise JobCancelled("SWISSIMAGE acquisition was cancelled")
             cached = imagery_window_is_valid(path)
             if not cached:
+                if reader is None or window is None:
+                    raise RasterFormatError("Cached SWISSIMAGE window changed; retry acquisition")
+                read_started = perf_counter()
                 data = reader.read_window(
                     window.row, window.column, window.height, window.width
                 )
@@ -184,11 +210,14 @@ class SwisstopoImageryAcquirer:
                     data = data[:, :, :3].copy()
                     data[~opaque] = reader.nodata
                 data = _reduce_rgb(data, reader.nodata, reduction)
+                timings["source_read_decode"] += perf_counter() - read_started
+                write_started = perf_counter()
                 path.unlink(missing_ok=True)
                 path.with_suffix(".npy.json").unlink(missing_ok=True)
                 write_imagery_window(
                     path, data, exact, reader.nodata, ("B04", "B03", "B02")
                 )
+                timings["window_write"] += perf_counter() - write_started
             else:
                 cached_count += 1
             paths.append(path)
@@ -207,10 +236,20 @@ class SwisstopoImageryAcquirer:
                 )
         if not paths:
             raise NoCoverageError("SWISSIMAGE has no raster pixels for the ROI")
+        for index_path, names in window_indexes.items():
+            write_swisstopo_json(index_path, {
+                "schema_version": 1, "window_count": len(names), "windows": names,
+            })
         manifest = target / "source_manifest.json"
         write_swisstopo_manifest(
             manifest, product.id, used, vertical_reference=None
         )
+        timings["total"] = perf_counter() - started
+        write_swisstopo_json(target / "acquisition_timings.json", {
+            "timings_seconds": timings,
+            "cached_windows": cached_count,
+            "total_windows": len(paths),
+        })
         return AcquiredRasterLayer(
             selection.provider_id,
             product.id,
@@ -219,6 +258,36 @@ class SwisstopoImageryAcquirer:
             cached_count,
             (manifest,),
         )
+
+
+def _cached_windows(index_path: Path, stem: str) -> tuple[Path, ...]:
+    """Reuse a complete window set only for the current asset and request key."""
+
+    try:
+        payload = json.loads(index_path.read_text(encoding="utf-8"))
+        names = payload["windows"]
+        if (
+            payload["schema_version"] != 1 or not isinstance(names, list) or not names
+            or payload["window_count"] != len(names)
+        ):
+            return ()
+        paths = []
+        for name in names:
+            if (
+                not isinstance(name, str) or Path(name).name != name
+                or not name.startswith(stem + "_") or not name.endswith(".npy")
+                or "/" in name or "\\" in name
+            ):
+                return ()
+            path = index_path.parent / name
+            if not imagery_window_is_valid(path):
+                return ()
+            paths.append(path)
+        if len(set(paths)) != len(paths):
+            return ()
+        return tuple(paths)
+    except (OSError, ValueError, KeyError, TypeError):
+        return ()
 
 
 def _remote_imagery_reader(

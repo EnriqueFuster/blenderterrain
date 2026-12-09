@@ -5,9 +5,11 @@ import tempfile
 import unittest
 import zlib
 from io import BytesIO
+from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from blender_terrain.core import inspect_local_elevation, resolve_local_elevation_paths
@@ -20,7 +22,7 @@ from blender_terrain.io.bigtiff_tiles import (
     open_float_tile_reader,
 )
 from blender_terrain.io.elevation_mosaic import read_elevation_mosaic
-from blender_terrain.io.random_access import RandomAccessReader
+from blender_terrain.io.random_access import HttpRangeReader, RandomAccessReader
 from blender_terrain.models import ProjectedBounds
 
 
@@ -44,6 +46,109 @@ def test_decodes_jpeg_tile_to_rgb() -> None:
     assert actual.shape == expected.shape
     np.testing.assert_allclose(actual[:, :6].mean((0, 1)), expected[:, :6].mean((0, 1)), atol=3)
     np.testing.assert_allclose(actual[:, 10:].mean((0, 1)), expected[:, 10:].mean((0, 1)), atol=3)
+
+
+def test_reuses_decoded_tiles_without_sharing_mutable_output(tmp_path: Path) -> None:
+    values = np.arange(16, dtype="<f4").reshape(4, 4)
+    path = tmp_path / "source.tif"
+    _write_minimal_bigtiff(path, values, tile_shape=(2, 2))
+    payload = path.read_bytes()
+    reads = []
+
+    class CountingSource:
+        size = len(payload)
+
+        def read(self, offset, length):
+            reads.append((offset, length))
+            return payload[offset:offset + length]
+
+    reader = open_float_tile_reader(CountingSource())
+    reads.clear()
+    first = reader.read_window(0, 0, 3, 3)
+    first[:] = -100
+    tile = reader.read_tile(0, 0)
+    tile[:] = -200
+    np.testing.assert_array_equal(reader.read_window(1, 1, 3, 3), values[1:, 1:])
+    assert len(reads) == 4, "Each of the four compressed tiles should be read only once"
+
+
+@pytest.mark.parametrize("cache_budget, expected_reads", [(16, 3), (8, 4)])
+def test_decoded_tile_cache_evicts_by_bytes_across_readers(
+    tmp_path: Path, monkeypatch, cache_budget: int, expected_reads: int,
+) -> None:
+    monkeypatch.setattr(
+        "blender_terrain.io.bigtiff_tiles._MAX_DECODED_CACHE_BYTES", cache_budget
+    )
+    path = tmp_path / "source.tif"
+    values = np.arange(8, dtype="<f4").reshape(2, 4)
+    _write_minimal_bigtiff(path, values, tile_shape=(2, 2))
+    payload = path.read_bytes()
+    reads = []
+
+    class CountingSource:
+        size = len(payload)
+
+        def read(self, offset, length):
+            reads.append((offset, length))
+            return payload[offset:offset + length]
+
+    first = open_float_tile_reader(CountingSource())
+    second = open_float_tile_reader(CountingSource())
+    reads.clear()
+    first.read_tile(0, 0)
+    first.read_tile(0, 0)
+    second.read_tile(0, 1)
+    np.testing.assert_array_equal(first.read_tile(0, 0), values[:, :2])
+    assert len(reads) == expected_reads
+
+
+def test_decoded_tile_cache_does_not_mix_sources(tmp_path: Path) -> None:
+    first_values = np.array([[10, 11], [12, -9999]], dtype="<f4")
+    second_values = np.array([[20, 21], [22, -9999]], dtype="<f4")
+    first_path, second_path = tmp_path / "first.tif", tmp_path / "second.tif"
+    _write_minimal_bigtiff(first_path, first_values)
+    _write_minimal_bigtiff(second_path, second_values, scale=2.0)
+    first = open_float_tile_reader(first_path)
+    second = open_float_tile_reader(second_path)
+    np.testing.assert_array_equal(first.read_tile(0, 0), first_values)
+    np.testing.assert_array_equal(second.read_tile(0, 0), second_values * 2)
+    assert second.nodata == -19998.0
+    np.testing.assert_array_equal(first.read_tile(0, 0), first_values)
+
+
+def test_remote_tiff_batches_tiles_and_preserves_samples_and_bounds(tmp_path: Path) -> None:
+    from tests.test_random_access import BytesRangeOpener
+
+    path = tmp_path / "source.tif"
+    values = np.random.default_rng(42).random((512, 2048), dtype=np.float32)
+    _write_minimal_bigtiff(path, values, tile_shape=(512, 512))
+    payload = path.read_bytes()
+    opener = BytesRangeOpener(payload)
+    groups = []
+
+    class RecordingReader(HttpRangeReader):
+        def read_ranges(self, ranges):
+            if ranges:
+                groups.append(ranges)
+            return super().read_ranges(ranges)
+
+    raw = RecordingReader(
+        "https://data.example.test/source.tif", tmp_path,
+        allowed_hosts=frozenset({"data.example.test"}),
+        maximum_source_bytes=len(payload), opener=opener,
+    )
+    reader = open_float_tile_reader(raw)
+    groups.clear()
+    opener.calls.clear()
+    np.testing.assert_array_equal(reader.read_window(0, 0, 512, 2048), values)
+    assert len(groups) == 1 and len(groups[0]) == 4
+    requests = sorted(opener.calls)
+    assert all(end - start + 1 <= 1_048_576 for start, end in requests)
+    assert all(left[1] < right[0] for left, right in pairwise(requests))
+    assert reader.georeference.bounds(2048, 512) == (99.0, -823.0, 4195.0, 201.0)
+    opener.calls.clear()
+    np.testing.assert_array_equal(reader.read_window(1, 1, 500, 2000), values[1:501, 1:2001])
+    assert opener.calls == []
 
 
 class BigTiffTilesTests(unittest.TestCase):
