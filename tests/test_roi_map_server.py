@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
+from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
@@ -9,6 +12,17 @@ import pytest
 
 from blender_terrain.core.roi import BBoxWGS84
 from blender_terrain.io.roi_map_server import ROIMapSession
+
+
+def test_map_javascript_with_simulated_loader() -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is an optional development test runner, not an add-on dependency")
+    result = subprocess.run(
+        [node, str(Path(__file__).with_name("roi_map_harness.cjs"))],
+        check=False, capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_map_opens_without_a_preselected_area() -> None:
@@ -22,6 +36,30 @@ def test_map_opens_without_a_preselected_area() -> None:
         assert config["bounds"] is None
         assert session.result is None
         assert not session.finished.is_set()
+    finally:
+        session.close()
+
+
+def test_map_assets_preserve_csp_and_only_disclose_origin() -> None:
+    session = ROIMapSession("POLYGON")
+    url = session.start()
+    origin = f"http://{urlparse(url).netloc}"
+    try:
+        with urlopen(url, timeout=2) as response:
+            html = response.read().decode("utf-8")
+            assert response.headers["Referrer-Policy"] == "origin"
+            assert response.headers["Cache-Control"] == "no-store"
+            policy = response.headers["Content-Security-Policy"]
+            assert "default-src 'self'" in policy
+            assert "https://tile.openstreetmap.org" in policy
+            assert "https://server.arcgisonline.com" in policy
+            assert "unsafe-eval" not in policy
+        assert 'id="selection"' in html
+        with urlopen(f"{origin}/app.js", timeout=2) as response:
+            script = response.read().decode("utf-8")
+        assert 'image.referrerPolicy = "origin"' in script
+        assert '"no-referrer"' not in script
+        assert session.token not in html and session.token not in script
     finally:
         session.close()
 
