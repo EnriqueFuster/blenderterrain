@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tomllib
 from collections.abc import Collection, Iterable, Mapping
+from functools import lru_cache
 from importlib.resources import files
 from typing import Any
 
@@ -23,8 +24,13 @@ from .models import (
 )
 
 
+@lru_cache(maxsize=1)
 def load_bundled_catalog() -> Catalog:
-    """Load every catalog document shipped with the Python package."""
+    """Load immutable bundled definitions once per module lifetime.
+
+    UI enum getters call this repeatedly during redraw. Live coverage and job
+    selections are stored separately and must not be cached here.
+    """
 
     directory = files(f"{__package__}.data")
     documents = (

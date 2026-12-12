@@ -37,9 +37,16 @@ def test_bundled_catalog_uses_its_runtime_package_namespace(monkeypatch) -> None
 
     monkeypatch.setattr(loader, "files", capture)
 
-    load_bundled_catalog()
-
-    assert requested == [f"{loader.__package__}.data"]
+    load_bundled_catalog.cache_clear()
+    try:
+        first = load_bundled_catalog()
+        for _ in range(10):
+            assert load_bundled_catalog() == first
+    finally:
+        load_bundled_catalog.cache_clear()
+    assert requested == [f"{loader.__package__}.data"], (
+        "Repeated UI reads must not reopen TOML files"
+    )
 
 
 def test_global_product_semantics_cannot_confuse_dtm_and_dsm() -> None:
