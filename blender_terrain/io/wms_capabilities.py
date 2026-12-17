@@ -23,7 +23,11 @@ class WMSCapabilities:
 
 
 def parse_wms_capabilities(
-    xml: bytes, expected_layer: str, required_format: str = "image/png"
+    xml: bytes,
+    expected_layer: str,
+    required_format: str = "image/png",
+    *,
+    maximum_dimension_if_unspecified: int | None = None,
 ) -> WMSCapabilities:
     """Parse WMS capabilities and reject a changed or incomplete contract."""
 
@@ -49,8 +53,8 @@ def parse_wms_capabilities(
         raise ProviderContractChanged(f"WMS no longer advertises required format {label}")
 
     service = root.find("wms:Service", namespace)
-    max_width = _positive_int(service, "MaxWidth", namespace)
-    max_height = _positive_int(service, "MaxHeight", namespace)
+    max_width = _positive_int(service, "MaxWidth", namespace, maximum_dimension_if_unspecified)
+    max_height = _positive_int(service, "MaxHeight", namespace, maximum_dimension_if_unspecified)
     root_layer = root.find("wms:Capability/wms:Layer", namespace)
     if root_layer is None:
         raise ProviderContractChanged("WMS capabilities has no root layer")
@@ -64,8 +68,13 @@ def _positive_int(
     parent: ElementTree.Element | None,
     name: str,
     namespace: dict[str, str],
+    fallback: int | None = None,
 ) -> int:
     text = None if parent is None else parent.findtext(f"wms:{name}", namespaces=namespace)
+    if text is None and fallback is not None:
+        if fallback <= 0:
+            raise ValueError("WMS client dimension bound must be positive")
+        return fallback
     try:
         value = int(text or "")
     except ValueError as exc:

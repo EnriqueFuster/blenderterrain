@@ -1,4 +1,4 @@
-"""Constrained BigTIFF tile reading for supported tiled-raster layouts.
+"""Constrained TIFF reading for verified tile and Float32 scanline layouts.
 
 This module intentionally supports the little-endian tiled layouts verified in
 the current elevation, quality-mask, and RGBNIR providers.
@@ -35,7 +35,10 @@ _IMAGE_LENGTH: Final = 257
 _BITS_PER_SAMPLE: Final = 258
 _COMPRESSION: Final = 259
 _PHOTOMETRIC: Final = 262
+_STRIP_OFFSETS: Final = 273
 _SAMPLES_PER_PIXEL: Final = 277
+_ROWS_PER_STRIP: Final = 278
+_STRIP_BYTE_COUNTS: Final = 279
 _PLANAR_CONFIGURATION: Final = 284
 _PREDICTOR: Final = 317
 _TILE_WIDTH: Final = 322
@@ -214,6 +217,23 @@ class BigTiffFloatTileReader:
         jpeg_tables = tags.get(_JPEG_TABLES)
         self._jpeg_tables = jpeg_tables if isinstance(jpeg_tables, bytes) else None
         self._scale, self._offset = _parse_gdal_scale_offset(tags)
+        self._stripped = not any(
+            tag in tags for tag in (_TILE_WIDTH, _TILE_LENGTH, _TILE_OFFSETS, _TILE_BYTE_COUNTS)
+        )
+        if self._stripped:
+            # Native elevation rasters use Float32 strips. Treat each strip
+            # as a full-width block, preserving the existing bounded window reader.
+            if (
+                self._samples_per_pixel != 1 or self._sample_format != 3
+                or self._bits_per_sample != 32 or self._compression not in {1, 5, 8}
+            ):
+                raise RasterFormatError("Unsupported one-band Float32 strip layout")
+            tags[_TILE_WIDTH] = tags.get(_IMAGE_WIDTH, ())
+            tags[_TILE_LENGTH] = (
+                min(_single_value(tags, _ROWS_PER_STRIP), _single_value(tags, _IMAGE_LENGTH)),
+            )
+            tags[_TILE_OFFSETS] = tags.get(_STRIP_OFFSETS, ())
+            tags[_TILE_BYTE_COUNTS] = tags.get(_STRIP_BYTE_COUNTS, ())
         self.layout = self._validate_layout(tags)
         self.georeference = _parse_georeference(tags)
         self._tile_offsets = self._required_values(tags, _TILE_OFFSETS)
@@ -239,11 +259,15 @@ class BigTiffFloatTileReader:
     def nodata(self) -> float:
         """Return declared NoData or an internal sentinel for all-valid rasters."""
 
-        return (
-            self.layout.nodata * self._scale + self._offset
-            if self.layout.nodata is not None
-            else DEFAULT_FLOAT_NODATA
-        )
+        if self.layout.nodata is None:
+            return DEFAULT_FLOAT_NODATA
+        # Match the Float32 conversion and arithmetic used for decoded samples.
+        # ASCII sentinels such as 3.4e38 otherwise compare differently across
+        # NumPy versions and can become false terrain peaks.
+        value = np.float32(self.layout.nodata)
+        value *= np.float32(self._scale)
+        value += np.float32(self._offset)
+        return float(value)
 
     def read_tile(self, row: int, column: int) -> NDArray[np.float32]:
         """Return one image tile cropped to valid pixels at its outer edges."""
@@ -283,9 +307,13 @@ class BigTiffFloatTileReader:
         if len(compressed) != self._tile_range(row, column)[1]:
             raise RasterFormatError("TIFF tile is truncated")
 
+        block_height = (
+            min(self.layout.tile_height, self.layout.height - row * self.layout.tile_height)
+            if self._stripped else self.layout.tile_height
+        )
         expected_bytes = (
             self.layout.tile_width
-            * self.layout.tile_height
+            * block_height
             * self._samples_per_pixel
             * self._bits_per_sample
             // 8
@@ -309,7 +337,7 @@ class BigTiffFloatTileReader:
                 raw = _decompress_lzw(compressed, expected_bytes)
             else:
                 raw = _decompress_zstd(compressed, expected_bytes)
-            tile = self._decode_samples(raw)
+            tile = self._decode_samples(raw, block_height)
         if self._samples_per_pixel == 1 and tile.ndim == 3:
             tile = tile[:, :, 0]
         valid_height = min(
@@ -324,13 +352,13 @@ class BigTiffFloatTileReader:
             result += self._offset
         return result
 
-    def _decode_samples(self, raw: bytes) -> NDArray[Any]:
+    def _decode_samples(self, raw: bytes, height: int) -> NDArray[Any]:
         if self._predictor == 2:
             unsigned_type = {8: "u1", 16: "u2", 32: "u4"}[self._bits_per_sample]
             differences = np.frombuffer(
                 raw, dtype=np.dtype(f"{self._byte_order}{unsigned_type}")
             ).reshape(
-                self.layout.tile_height,
+                height,
                 self.layout.tile_width,
                 self._samples_per_pixel,
             )
@@ -346,7 +374,7 @@ class BigTiffFloatTileReader:
             if self._samples_per_pixel != 1:
                 raise RasterFormatError("Multiband floating-point prediction is unsupported")
             tile = _decode_floating_point_predictor(
-                raw, self.layout.tile_height, self.layout.tile_width
+                raw, height, self.layout.tile_width
             )
         else:
             sample_type = {
@@ -356,7 +384,7 @@ class BigTiffFloatTileReader:
                 (3, 32): "f4",
             }[(self._sample_format, self._bits_per_sample)]
             tile = np.frombuffer(raw, dtype=np.dtype(f"{self._byte_order}{sample_type}")).reshape(
-                self.layout.tile_height,
+                height,
                 self.layout.tile_width,
                 self._samples_per_pixel,
             )
@@ -484,7 +512,8 @@ class BigTiffFloatTileReader:
             raise RasterFormatError("TIFF compression is unsupported")
         if self._samples_per_pixel not in {1, 3, 4}:
             raise RasterFormatError("Only one-band, RGB, and four-band TIFF images are supported")
-        if _single_value_or_default(tags, _PLANAR_CONFIGURATION, 1) != 1:
+        planar = _single_value_or_default(tags, _PLANAR_CONFIGURATION, 1)
+        if planar not in {1, 2} or (planar == 2 and self._samples_per_pixel != 1):
             raise RasterFormatError("Only interleaved TIFF samples are supported")
         if self._predictor not in {1, 2, 3}:
             raise RasterFormatError("TIFF predictor is unsupported")
@@ -768,9 +797,15 @@ def _parse_geo_keys(tags: dict[int, TagValue]) -> dict[int, int]:
 
 def _inflate_exact(compressed: bytes, expected_size: int) -> bytes:
     decompressor = zlib.decompressobj()
-    raw = decompressor.decompress(compressed, expected_size + 1)
-    raw += decompressor.flush(expected_size + 1 - len(raw))
-    if len(raw) != expected_size or decompressor.unconsumed_tail or decompressor.unused_data:
+    try:
+        raw = decompressor.decompress(compressed, expected_size + 1)
+        if len(raw) > expected_size:
+            raise RasterFormatError("TIFF block exceeds its expected decoded size")
+        raw += decompressor.flush(expected_size + 1 - len(raw))
+    except zlib.error as exc:
+        raise RasterFormatError("TIFF block has invalid Deflate data") from exc
+    if (len(raw) != expected_size or not decompressor.eof
+            or decompressor.unconsumed_tail or decompressor.unused_data):
         raise RasterFormatError("TIFF tile does not decompress to its expected size")
     return raw
 

@@ -72,6 +72,15 @@ def test_reuses_decoded_tiles_without_sharing_mutable_output(tmp_path: Path) -> 
     assert len(reads) == 4, "Each of the four compressed tiles should be read only once"
 
 
+def test_nodata_uses_the_same_float32_value_as_decoded_pixels(tmp_path: Path) -> None:
+    path = tmp_path / 'large-nodata.tif'
+    values = np.array([[3.4e38, 1], [2, 3]], dtype='<f4')
+    _write_minimal_bigtiff(path, values, nodata='3.4e38')
+    reader = open_float_tile_reader(path)
+    assert reader.nodata == 3.3999999521443642e38
+    assert float(reader.read_tile(0, 0)[0, 0]) == reader.nodata
+
+
 @pytest.mark.parametrize("cache_budget, expected_reads", [(16, 3), (8, 4)])
 def test_decoded_tile_cache_evicts_by_bytes_across_readers(
     tmp_path: Path, monkeypatch, cache_budget: int, expected_reads: int,

@@ -15,6 +15,8 @@ import math
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+import numpy as np
+from numpy.typing import NDArray
 from pyproj import Geod
 
 from ..errors import UserInputError
@@ -93,6 +95,35 @@ class PolygonMask:
 
     def covers(self, other: PolygonMask) -> bool:
         return other.difference(self).is_empty
+
+    def contains_xy(
+        self, longitude: NDArray[np.float64], latitude: NDArray[np.float64]
+    ) -> NDArray[np.bool_]:
+        """Rasterize a clipped mask at WGS84 points, retaining boundary points."""
+
+        if longitude.shape != latitude.shape:
+            raise ValueError("Mask coordinate arrays must have matching shapes")
+        winding = np.zeros(longitude.shape, dtype=np.int16)
+        boundary = np.zeros(longitude.shape, dtype=bool)
+        for path in self.paths:
+            ring = np.asarray(path, dtype=np.float64) / _SCALE
+            inside = np.zeros(longitude.shape, dtype=bool)
+            previous = ring[-1]
+            for current in ring:
+                ax, ay = previous
+                bx, by = current
+                if ay != by:
+                    crosses = (ay > latitude) != (by > latitude)
+                    inside ^= crosses & (longitude < (bx-ax)*(latitude-ay)/(by-ay)+ax)
+                cross = (longitude-ax)*(by-ay) - (latitude-ay)*(bx-ax)
+                boundary |= (
+                    (np.abs(cross) <= 1e-14)
+                    & (longitude >= min(ax, bx)) & (longitude <= max(ax, bx))
+                    & (latitude >= min(ay, by)) & (latitude <= max(ay, by))
+                )
+                previous = current
+            winding += inside.astype(np.int16) * (1 if _twice_area(path) > 0 else -1)
+        return np.asarray((winding > 0) | boundary, dtype=np.bool_)
 
     def _execute(self, other: PolygonMask, operation: int) -> PolygonMask:
         engine = _clipper.Pyclipper()

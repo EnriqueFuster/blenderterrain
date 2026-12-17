@@ -17,6 +17,29 @@ from blender_terrain.io.elevation_window import ElevationWindowReader, write_ele
 from blender_terrain.models import ProjectedBounds
 
 
+def test_native_and_foreign_crs_sources_both_contribute_to_the_terrain(tmp_path):
+    from blender_terrain.core.elevation_processing import process_elevation_tiles
+    from blender_terrain.core.planning import create_import_plan
+    from blender_terrain.core.roi import BBoxWGS84
+
+    left, right = tmp_path / 'left.npy', tmp_path / 'right.npy'
+    write_elevation_window(left, np.full((2, 2), 10, np.float32),
+                           ProjectedBounds(0, 0, 2, 2, 3857), -9999)
+    # Both Mercator systems have the same x coordinates. Constant heights make
+    # the small y reprojection irrelevant to the independently known answer.
+    write_elevation_window(right, np.full((4, 2), 20, np.float32),
+                           ProjectedBounds(2, -1, 4, 3, 3395), -32767)
+    plan = create_import_plan(
+        BBoxWGS84(0, 0, 0.000035932611365, 0.000017966305682), 'fixture',
+        None, False, None, native_resolution_override=1, working_crs_epsg=3857,
+        projected_bounds_override=(ProjectedBounds(0, 0, 4, 2, 3857),),
+    )
+    tiles = process_elevation_tiles((left, right), plan)
+    assert len(tiles) == 1
+    np.testing.assert_array_equal(tiles[0].data[:, 1], 10)
+    np.testing.assert_array_equal(tiles[0].data[:, 3], 20)
+
+
 class BilinearElevationTests(unittest.TestCase):
     def test_samples_sources_with_independent_half_pixel_origins(self) -> None:
         from pathlib import Path
