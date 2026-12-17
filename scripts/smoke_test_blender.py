@@ -138,6 +138,39 @@ def check_dataset_folder_access(extension, controller):
     assert reports[-1] == ({"ERROR"}, "Cannot open folder")
 
 
+def check_map_browser_launch(extension):
+    from types import SimpleNamespace
+    from unittest.mock import Mock, patch
+
+    operators = extension.blender_terrain.ui.operators
+    properties = SimpleNamespace(roi_input_mode="MAP_POLYGON", west=0, east=0, south=0, north=0)
+    manager = SimpleNamespace(event_timer_add=Mock(return_value=object()), modal_handler_add=Mock())
+    context = SimpleNamespace(scene=SimpleNamespace(blender_terrain_roi=properties),
+                              window_manager=manager, window=None)
+    url = "http://127.0.0.1:12345/?token=fixture"
+    for failure in (None, OSError("Browser launch failed")):
+        session = SimpleNamespace(start=Mock(return_value=url), close=Mock())
+        operator = SimpleNamespace(report=Mock(), _timer=None)
+        with (
+            patch.object(operators, "ROIMapSession", return_value=session) as factory,
+            patch.object(operators, "open_browser", side_effect=failure) as launch,
+        ):
+            try:
+                outcome = operators.BLENDERTERRAIN_OT_open_roi_map.execute(operator, context)
+                factory.assert_called_once_with("POLYGON", None)
+                launch.assert_called_once_with(url)
+                if failure is None:
+                    assert outcome == {"RUNNING_MODAL"}
+                    assert operators._active_map_session is session
+                else:
+                    assert outcome == {"CANCELLED"}
+                    assert operators._active_map_session is None
+                    assert "Browser launch failed" in operator.report.call_args.args[1]
+            finally:
+                operators.shutdown_map_selector()
+        session.close.assert_called_once()
+
+
 def check_map_validation_failure(extension):
     operators = extension.blender_terrain.ui.operators
     properties = bpy.context.scene.blender_terrain_roi
@@ -551,6 +584,8 @@ def main() -> None:
                 check_bake_texture_alignment(extension, Path(temporary))
             check_dataset_folder_access(extension, job_controller)
             check_workflow_regressions(extension, job_controller)
+            check_provider_account_lifecycle(extension)
+            check_map_browser_launch(extension)
             check_map_validation_failure(extension)
             check_morocco_preflight()
             check_pyrenees_output_budget(extension)
@@ -910,6 +945,96 @@ def check_manual_spatial_selection(extension):
     properties.product = "CH_SWISSALTI3D"
     assert bpy.ops.blender_terrain.validate_roi() == {"FINISHED"}
     assert not properties.invalid_product_id
+
+
+def check_provider_account_lifecycle(extension):
+    import time
+    from threading import Event
+    from unittest.mock import Mock
+
+    accounts = extension.blender_terrain.ui.provider_accounts
+    account = importlib.import_module(
+        f"{extension.blender_terrain.__name__}.providers.portugal.account"
+    )
+
+    def assert_status(text, icon, *, alert=False):
+        layout = Mock()
+        accounts.draw_provider_account_status(layout, "dgt_cdd")
+        layout.row.return_value.label.assert_called_once_with(text=text, icon=icon)
+        assert layout.row.return_value.alert is alert
+        layout.box.assert_not_called()
+        layout.row.return_value.operator.assert_not_called()
+
+    rna = bpy.ops.blender_terrain.connect_dgt.get_rna_type()
+    assert rna.properties['password'].is_skip_save
+    assert rna.properties['email'].is_skip_save
+    if not bpy.app.online_access:
+        return
+    secret = "blenderterrain-session-only-fixture-token"
+
+    def wait_for_account():
+        deadline = time.monotonic() + 5
+        while accounts._busy and time.monotonic() < deadline:
+            time.sleep(0.01)
+            accounts._poll_connection()
+        assert not accounts._busy
+
+    stored = {}
+    with patch.multiple(
+        account.credential_store, set_secret=stored.__setitem__, get_secret=stored.get,
+        delete_secret=lambda key: stored.pop(key, None),
+    ), patch.object(accounts.CddSession, 'login', autospec=True,
+                    side_effect=lambda session: setattr(session, 'connected', True)) as login:
+        assert_status("DGT CDD: Sign in via add-on preferences", "LOCKED")
+        assert bpy.ops.blender_terrain.connect_dgt(
+            email="fixture@example.invalid", password=secret, remember_account=True,
+        ) == {'FINISHED'}
+        wait_for_account()
+        assert account.current_session() is not None and stored
+        assert_status("DGT CDD: Authenticated", "CHECKMARK")
+        with TemporaryDirectory() as temporary:
+            path = Path(temporary) / "account-persistence.blend"
+            assert bpy.ops.wm.save_as_mainfile(filepath=str(path), compress=False) == {'FINISHED'}
+            assert secret.encode() not in path.read_bytes()
+        session = account.current_session()
+        assert bpy.ops.blender_terrain.disconnect_dgt() == {'FINISHED'}
+        assert account.current_session() is None and stored
+        assert_status("DGT CDD: Sign in via add-on preferences", "LOCKED")
+        assert session.worker_credentials() == {'email': '', 'password': ''}
+        accounts._restore_on_timer()
+        wait_for_account()
+        restored = account.current_session()
+        assert restored is not None and not restored.connected
+        assert_status("DGT CDD: Account configured", "USER")
+        with patch.object(accounts, "_error", True):
+            assert_status("DGT CDD: Review account in preferences", "ERROR", alert=True)
+        assert restored.worker_credentials()['password'] == secret
+        assert login.call_count == 1, 'Restoring saved credentials must not use HTTP'
+        assert bpy.ops.blender_terrain.forget_dgt() == {'FINISHED'}
+        wait_for_account()
+        assert not stored and account.current_session() is None
+        layout = Mock()
+        accounts.draw_provider_account_status(layout, "mapterhorn")
+        assert not layout.mock_calls
+
+        # Forgetting during a save must win even if the OS write is already running.
+        entered, release = Event(), Event()
+
+        def delayed_save(key, value):
+            entered.set()
+            assert release.wait(5)
+            stored[key] = value
+
+        with patch.object(account.credential_store, 'set_secret', side_effect=delayed_save):
+            assert bpy.ops.blender_terrain.connect_dgt(
+                email="fixture@example.invalid", password=secret, remember_account=True,
+            ) == {'FINISHED'}
+            assert entered.wait(5)
+            assert bpy.ops.blender_terrain.forget_dgt() == {'FINISHED'}
+            release.set()
+            wait_for_account()
+        assert not stored and account.current_session() is None
+    accounts.shutdown()
 
 
 def check_local_imagery_formats(extension):

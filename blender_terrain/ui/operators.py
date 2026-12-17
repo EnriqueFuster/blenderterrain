@@ -28,6 +28,7 @@ from ..core import (
 )
 from ..core.planning import catalog_grid_options
 from ..errors import BlenderTerrainError, PlanningLimitExceeded, UserInputError
+from ..io.browser import open_browser
 from ..io.roi_files import read_roi_file
 from ..io.roi_map_server import ROIMapSession
 from ..providers.registry import projected_work_areas, supports_catalog_availability
@@ -111,8 +112,7 @@ class BLENDERTERRAIN_OT_open_roi_map(bpy.types.Operator):
                 )
             _active_map_session = ROIMapSession(mode, bounds)
             url = _active_map_session.start()
-            if bpy.ops.wm.url_open(url=url) != {"FINISHED"}:
-                raise RuntimeError("Blender could not launch the default browser")
+            open_browser(url)
         except (BlenderTerrainError, OSError, RuntimeError) as exc:
             shutdown_map_selector()
             self.report({"ERROR"}, f"Cannot open the ROI map: {exc}")
