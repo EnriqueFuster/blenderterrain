@@ -151,6 +151,47 @@ def test_acquires_only_the_confirmed_environment_agency_product(
     assert len(result.paths) == 1
     assert progress[-1].filename == "WCS block 1/1"
 
+def test_acquires_native_last_return_dsm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    product = load_bundled_catalog().product("GB_ENG_EA_LIDAR_COMPOSITE_1M_DSM_LAST_RETURN")
+    selection = ProductSelection(
+        product.provider_id, product.id, DatasetKind.DSM, SelectionMode.MANUAL, True
+    )
+    progress: list[TransferProgress] = []
+
+    from blender_terrain.providers.uk.environment_agency_tiles import (
+        CompositeTile,
+        EnvironmentAgencyTileClient,
+    )
+
+    tile = CompositeTile("TQ3075", "TQ37nw_LZ_DSM_1m.tif", "https://example.test/tile")
+    monkeypatch.setattr(EnvironmentAgencyTileClient, "search", lambda self, pid, roi: (tile,))
+
+    def download(self, window, directory, roi, progress_callback=None,
+                 cancellation_requested=lambda: False):
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / window.filename
+        path.write_bytes(b"fixture")
+        if progress_callback is not None:
+            progress_callback(7, 7)
+        return DownloadedAsset(path, 7, False)
+
+    monkeypatch.setattr(EnvironmentAgencyTileClient, "download", download)
+
+    result = EnvironmentAgencyWCSAcquirer(load_bundled_catalog()).acquire(
+        selection,
+        LayerRequest(DatasetKind.DSM, target_resolution_m=5.0),
+        BBoxWGS84(-0.13, 51.5, -0.129, 51.5005),
+        tmp_path,
+        progress.append,
+    )
+
+    assert result.provider_id == product.provider_id
+    assert result.product_id == product.id
+    assert len(result.paths) == 1
+    assert progress[-1].filename == tile.filename
+
 
 def test_provider_registry_builds_environment_agency_adapter() -> None:
     adapters = build_raster_acquirers(("environment_agency",))

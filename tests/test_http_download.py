@@ -9,7 +9,12 @@ from urllib.request import Request
 
 import pytest
 
-from blender_terrain.errors import DownloadIntegrityError, JobCancelled, NoCoverageError
+from blender_terrain.errors import (
+    DownloadIntegrityError,
+    JobCancelled,
+    NoCoverageError,
+    ProviderUnavailableError,
+)
 from blender_terrain.io.http_download import download_public_tiff
 
 TIFF = b"II*\x00\x08\x00\x00\x00\x00"
@@ -194,6 +199,65 @@ def test_retries_a_transient_network_failure(tmp_path: Path) -> None:
     assert result.path.is_file()
     assert opener.calls == 2
     assert delays == [0.25]
+
+
+@pytest.mark.parametrize("retry_after,expected_wait", [
+    (None, 30), ("45", 45), ("invalid", 30),
+    ("Thu, 01 Jan 1970 00:00:45 GMT", 45),
+])
+def test_rate_limit_waits_before_retrying(tmp_path, monkeypatch, retry_after, expected_wait):
+    monkeypatch.setattr("blender_terrain.io.http_download.time.time", lambda: 0)
+    headers = {} if retry_after is None else {"Retry-After": retry_after}
+    blocked = HTTPError("https://example.test/source.tif", 429, "Too Many Requests", headers, None)
+    opener = SequenceOpener([blocked, Response(TIFF)])
+    delays = []
+
+    result = download_public_tiff(
+        blocked.url, tmp_path, "source.tif", maximum_bytes=100,
+        opener=opener, sleeper=delays.append,
+    )
+
+    assert result.path.read_bytes() == TIFF
+    assert sum(delays) == expected_wait
+    assert max(delays) <= 1
+
+
+def test_persistent_rate_limit_explains_the_provider_failure(tmp_path):
+    blocked = HTTPError("https://example.test/source.tif", 429, "Too Many Requests", {}, None)
+    opener = SequenceOpener([blocked, blocked, blocked])
+    delays = []
+    with pytest.raises(ProviderUnavailableError, match=r"example\.test.*HTTP 429.*Try again later"):
+        download_public_tiff(
+            blocked.url, tmp_path, "source.tif", maximum_bytes=100,
+            opener=opener, sleeper=delays.append,
+        )
+    assert sum(delays) == 90
+    assert not list(tmp_path.glob("*.part"))
+
+
+def test_long_retry_after_stops_without_retrying_early(tmp_path):
+    blocked = HTTPError("https://example.test/source.tif", 429, "Too Many Requests",
+                        {"Retry-After": "900"}, None)
+    opener = SequenceOpener([blocked])
+    with pytest.raises(ProviderUnavailableError, match="900 seconds"):
+        download_public_tiff(
+            blocked.url, tmp_path, "source.tif", maximum_bytes=100, opener=opener,
+            sleeper=lambda delay: pytest.fail("Do not keep a job waiting for 15 minutes"),
+        )
+    assert opener.calls == 1
+
+
+def test_cancellation_interrupts_rate_limit_wait(tmp_path):
+    blocked = HTTPError("https://example.test/source.tif", 429, "Too Many Requests", {}, None)
+    opener = SequenceOpener([blocked])
+    delays = []
+    with pytest.raises(JobCancelled):
+        download_public_tiff(
+            blocked.url, tmp_path, "source.tif", maximum_bytes=100, opener=opener,
+            sleeper=delays.append, cancelled=lambda: bool(delays),
+        )
+    assert sum(delays) == 1
+    assert opener.calls == 1
 
 
 def test_rejects_declared_or_actual_oversize(tmp_path: Path) -> None:

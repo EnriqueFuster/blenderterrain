@@ -359,7 +359,7 @@ def _coordinate(value: float) -> str:
 
 
 class EnvironmentAgencyWCSAcquirer:
-    """Acquire a confirmed English DTM or DSM selection."""
+    """Acquire native composite tiles for a confirmed English DTM or DSM selection."""
 
     def __init__(self, catalog: Catalog | None = None) -> None:
         self.catalog = catalog or load_bundled_catalog()
@@ -386,6 +386,12 @@ class EnvironmentAgencyWCSAcquirer:
             or product.wcs is None
         ):
             raise ValueError("Environment Agency acquirer received an incompatible selection")
+        if product.id == "GB_ENG_EA_LIDAR_COMPOSITE_1M_DSM_LAST_RETURN":
+            from .environment_agency_tiles import acquire_composite
+
+            return acquire_composite(
+                selection, roi, cache_directory, progress_callback, cancellation_requested,
+            )
         contract = product.wcs
         windows = plan_environment_agency_requests(
             roi,
