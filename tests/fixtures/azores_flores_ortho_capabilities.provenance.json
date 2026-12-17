@@ -1,0 +1,7 @@
+{
+  "captured_on": "2026-12-12",
+  "fixture": "azores_flores_ortho_capabilities.xml",
+  "source_url": "https://ambiente.azores.gov.pt/qgisserver/flo/orto2024/qgis_mapserv.fcgi?request=GetCapabilities&service=WMS&version=1.3.0",
+  "sanitization": "Public capabilities XML only. No request headers, cookies, credentials or local paths recorded.",
+  "sanitized_sha256": "41463183f80196e7727ba747e8094c614f3a5806d613734ce2e43f1d08b39a2e"
+}

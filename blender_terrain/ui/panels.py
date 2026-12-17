@@ -191,6 +191,10 @@ def _draw_online_settings(layout: bpy.types.UILayout, properties: object) -> Non
         layout.prop(properties, "elevation_kind")
         layout.prop(properties, "elevation_choice")
     product = load_bundled_catalog().product(properties.product)
+    if product.capabilities.requires_auth:
+        from .provider_accounts import draw_provider_account_status
+
+        draw_provider_account_status(layout, product.provider_id)
     if properties.product_availability_summary:
         availability_box = layout.box()
         availability_box.label(text=properties.product_availability_summary, icon="INFO")

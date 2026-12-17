@@ -34,6 +34,7 @@ class PortableImportTests(unittest.TestCase):
             "ui/job_controller.py",
             "ui/panels.py",
             "ui/preferences.py",
+            "ui/provider_accounts.py",
             "ui/properties.py",
             "ui/terrain_bake.py",
             "ui/terrain_builder.py",

@@ -19,6 +19,8 @@ from ..core.acquisition import AcquiredRasterLayer, RasterAcquirer
 from ..core.crs import ProjectedWorkArea
 from ..core.roi import BBoxWGS84
 from .france.geopf_wms import GeopfWMSAcquirer
+from .portugal.elevation import CddElevationAcquirer
+from .portugal.imagery import AzoresImageryAcquirer, DgtImageryAcquirer, MadeiraImageryAcquirer
 from .spain.cnig_acquisition import CnigElevationAcquirer
 from .spain.spain_crs import split_spain_bbox_by_utm_zone
 from .switzerland import SwisstopoAcquirer
@@ -29,6 +31,7 @@ from .uk.scottish_lidar import ScottishLidarAcquirer
 from .worldwide.copernicus_dem import CopernicusGlo30Acquirer
 from .worldwide.gebco import GebcoAcquirer
 from .worldwide.gedtm30 import Gedtm30Acquirer
+from .worldwide.mapterhorn import MapterhornAcquirer
 from .worldwide.sentinel2 import Sentinel2Acquirer
 from .worldwide.worldcover import WorldCoverAcquirer
 
@@ -90,6 +93,11 @@ def build_raster_acquirers(provider_ids: Iterable[str]) -> dict[str, RasterAcqui
         "osni": OsniAcquirer,
         "sentinel2": Sentinel2Acquirer,
         "swisstopo": SwisstopoAcquirer,
+        "dgt_portugal": DgtImageryAcquirer,
+        "dgt_cdd": CddElevationAcquirer,
+        "madeira_drote": MadeiraImageryAcquirer,
+        "azores_sraac": AzoresImageryAcquirer,
+        "mapterhorn": MapterhornAcquirer,
     }
     return {
         provider_id: factories[provider_id]()
@@ -109,7 +117,34 @@ def projected_work_areas(
         from ..core.crs import work_area_for_crs
 
         return (work_area_for_crs(roi, 2056),)
+    if product.provider_id == "dgt_cdd" and not product.id.startswith("PT_DGT_ACORES_"):
+        from ..core.crs import work_area_for_crs
+
+        return (work_area_for_crs(roi, 3763),)
     return None
+
+
+def worker_session_data(provider_ids: Iterable[str]) -> dict[str, object]:
+    """Export only requested provider accounts to an ephemeral worker pipe."""
+    from .portugal.account import current_session
+
+    session = current_session() if "dgt_cdd" in provider_ids else None
+    return {} if session is None else {"dgt_cdd": session.worker_credentials()}
+
+
+def initialize_worker_sessions(payload: object) -> None:
+    from .portugal.account import initialize_worker
+
+    if not isinstance(payload, dict) or set(payload) - {"dgt_cdd"}:
+        raise ValueError("Invalid provider session input")
+    if "dgt_cdd" in payload:
+        initialize_worker(payload["dgt_cdd"])
+
+
+def close_provider_sessions() -> None:
+    from .portugal.account import use_session
+
+    use_session(None)
 
 
 def direct_imagery_preparer(product_id: str) -> DirectImageryPreparer | None:
@@ -125,6 +160,11 @@ def direct_imagery_preparer(product_id: str) -> DirectImageryPreparer | None:
 def imagery_processor(product_id: str) -> ImageryProcessor | None:
     """Return the processing adapter declared by an imagery product."""
 
+    if (product_id in {"PT_DGT_ORTOS_2025_WMS", "PT_MADEIRA_ORTOS_2023_WMS"}
+            or product_id.startswith("PT_AZORES_")):
+        from .wms_imagery import process_public_wms_imagery
+
+        return process_public_wms_imagery
     if product_id == "ESA_WORLDCOVER_S2_2021":
         from .worldwide.worldcover import process_worldcover_imagery
 
@@ -189,6 +229,8 @@ def source_discovery_summary(
         return count, f"{count} {product.name} tile(s) required"
     if product.id == "GEDTM30_V11":
         return 2, f"{product.name} elevation and uncertainty windows required"
+    if product.id == "GB_ENG_EA_LIDAR_COMPOSITE_1M_DSM_LAST_RETURN":
+        return 0, f"{product.name} original 1 m GeoTIFF tiles; coverage checked during download"
     protocol = product.capabilities.acquisition_mode.value.upper()
     return 0, (
         f"{product.name} {protocol} windows required; "

@@ -7,7 +7,7 @@ from bpy.props import StringProperty
 
 
 class BLENDERTERRAIN_AddonPreferences(bpy.types.AddonPreferences):
-    """Persist the user-selected directory for downloaded geographic data."""
+    """Configure downloaded data storage and provider accounts."""
 
     bl_idname = "blender_terrain"
 
@@ -21,8 +21,13 @@ class BLENDERTERRAIN_AddonPreferences(bpy.types.AddonPreferences):
     def draw(self, context: bpy.types.Context) -> None:
         """Draw extension preferences."""
 
-        self.layout.prop(self, "cache_directory")
+        storage = self.layout.box()
+        storage.label(text="Cache Directory", icon="FILE_FOLDER")
+        storage.prop(self, "cache_directory", text="Folder")
         if not self.cache_directory:
-            self.layout.label(
+            storage.label(
                 text="A cache directory will be required before importing.", icon="INFO"
             )
+        from .provider_accounts import draw_provider_account
+
+        draw_provider_account(self.layout, "dgt_cdd")

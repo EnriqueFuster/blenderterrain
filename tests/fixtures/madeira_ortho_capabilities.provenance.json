@@ -1,0 +1,7 @@
+{
+  "captured_on": "2026-12-12",
+  "fixture": "madeira_ortho_capabilities.xml",
+  "source_url": "https://irig-sig.madeira.gov.pt/ows/pg/qwc_config/DIR_orto_mosaico?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities",
+  "sanitization": "Public capabilities XML only. No request headers, cookies, credentials or local paths recorded.",
+  "sanitized_sha256": "6abcd5761d645ef267e1d93bdeb78306a250a3a78c59e857ad2199f49ad6761a"
+}

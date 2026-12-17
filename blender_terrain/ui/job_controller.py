@@ -46,6 +46,7 @@ from ..providers.registry import (
     source_discovery_summary,
     supports_catalog_availability,
     supports_imagery_discovery,
+    worker_session_data,
 )
 from .properties import has_roi_input, requested_elevation_resolution, requested_imagery_options
 
@@ -517,6 +518,17 @@ def _launch_worker(
         str(job_path),
     ]
     command.append(mode)
+    sessions = {}
+    if mode == "acquisition":
+        job = read_acquisition_job(job_path)
+        sessions = worker_session_data(
+            [selection.provider_id for selection in job.plan.selections.selections]
+        )
+    session_input = json.dumps(sessions, ensure_ascii=False).encode("utf-8") if sessions else b""
+    if len(session_input) > 4096:
+        raise UserInputError("Provider account input is too large")
+    if session_input:
+        command.append("--sessions-stdin")
     creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     log_path = job_directory / "worker.log"
     try:
@@ -524,11 +536,22 @@ def _launch_worker(
             process = subprocess.Popen(
                 command,
                 cwd=worker_entry.parents[2],
-                stdin=subprocess.DEVNULL,
+                stdin=subprocess.PIPE if session_input else subprocess.DEVNULL,
                 stdout=log_stream,
                 stderr=subprocess.STDOUT,
                 creationflags=creation_flags,
             )
+            if session_input:
+                try:
+                    assert process.stdin is not None
+                    process.stdin.write(session_input)
+                    process.stdin.close()
+                except (OSError, AssertionError):
+                    process.terminate()
+                    process.wait(timeout=10)
+                    raise UserInputError(
+                        "Cannot send the private provider session to the worker"
+                    ) from None
     except OSError as exc:
         raise UserInputError(f"Cannot start the Blender background worker: {exc}") from exc
 

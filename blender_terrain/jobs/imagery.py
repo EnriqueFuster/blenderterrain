@@ -86,9 +86,9 @@ def prepare_confirmed_imagery(
         cancellation_requested,
         geographic_source_bounds(import_plan),
     )[0]
-    if product.wms is not None:
-        return PreparedImagery(acquired, _projected_wms_imagery_tiles(acquired))
     processor = imagery_processor(product.id)
+    if product.wms is not None and processor is None:
+        return PreparedImagery(acquired, _projected_wms_imagery_tiles(acquired))
     if processor is None:
         raise UserInputError("Selected imagery product has no processing adapter")
     tiles = processor(
