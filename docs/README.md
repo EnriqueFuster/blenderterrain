@@ -4,13 +4,14 @@ Choose elevation and imagery independently for your area of interest (ROI).
 This guide explains the available data, access methods and practical limitations.
 For installation and the workflow, see the [main README](../README.md).
 
-**Inventory reviewed: 8 December 2026.** The [bundled catalog](../blender_terrain/catalog/data/)
-contains **31 records: 27 selectable products and 4 research entries**.
+**Inventory updated: 12 December 2026.** The [bundled catalog](../blender_terrain/catalog/data/)
+contains **54 records: 50 selectable products and 4 research entries**.
 This review checks implementation and published documentation, not fresh downloads
 of every product. Local coverage and service availability still require acquisition.
 
 - [Choosing data](#choosing-data)
 - [Spain](#spain--igncnig-and-pnoa)
+- [Portugal](#portugal--dgt-and-mapterhorn)
 - [France](#france--ign-géoplateforme)
 - [Switzerland](#switzerland--swisstopo)
 - [United Kingdom](#united-kingdom)
@@ -76,6 +77,63 @@ EPSG:4083 requests.
 **Sources:** [CNIG Download Centre](https://centrodedescargas.cnig.es/CentroDescargas/),
 [official batch-download manual](https://www.cnig.es/RSSCDD/archivos/CDD_OWS_English.pdf),
 [PNOA WMS capabilities](https://www.ign.es/wms-inspire/pnoa-ma?SERVICE=WMS&REQUEST=GetCapabilities).
+
+## Portugal — DGT and Mapterhorn
+
+**Integrated.** [Catalog](../blender_terrain/catalog/data/portugal.toml).
+Original DTM and DSM products use DGT CDD; Mapterhorn provides terrain alternatives
+without an account. Orthophotos use national and regional services.
+
+**Territorial scope in the add-on:** mainland Portugal, **Madeira** and all nine
+**Azores islands**. Porto Santo and Desertas have regional orthophotos but no
+integrated national elevation product; Selvagens have neither. Global models
+remain separate alternatives. Actual coverage depends on published tiles.
+
+| Provider | Product ID | Data | Source spacing | Coverage / edition / limits |
+| --- | --- | --- | --- | --- |
+| DGT CDD | `PT_DGT_MDT_50CM` | DTM | 0.5 m | Mainland; account required. |
+| DGT CDD | `PT_DGT_MDS_50CM` | DSM | 0.5 m | Mainland; account required. |
+| DGT CDD | `PT_DGT_MDT_2M` | DTM | 2 m | Mainland; account required. |
+| DGT CDD | `PT_DGT_MDS_2M` | DSM | 2 m | Mainland; account required. |
+| DGT CDD | `PT_DGT_ACORES_MDE_1M` | DTM | 1 m | Azores; account required. |
+| DGT CDD | `PT_DGT_ACORES_MDE_5M` | DTM | 5 m | Azores; account required. |
+| DGT CDD | `PT_DGT_ACORES_MDE_10M` | DTM | 10 m | Azores; account required. |
+| DGT CDD | `PT_DGT_ACORES_MDS_1M` | DSM | 1 m | Azores; account required. |
+| DGT CDD | `PT_DGT_ACORES_MDS_5M` | DSM | 5 m | Azores; account required. |
+| DGT CDD | `PT_DGT_ACORES_MDS_10M` | DSM | 10 m | Azores; account required. |
+| DGT via Mapterhorn | `PT_MAPTERHORN_MDT` | Derived DTM | 0.5 m source | Partial mainland coverage; no account. |
+| IGP / Madeira via Mapterhorn | `PT_MAPTERHORN_MADEIRA_MDT` | Derived DTM | 10 m source | Madeira island; no account. |
+| DGT | `PT_DGT_ORTOS_2025_WMS` | RGB orthophoto | 0.25 m | Mainland; 2025 edition. |
+| DROTe / Madeira | `PT_MADEIRA_ORTOS_2023_WMS` | RGB orthophoto | 0.1 m | Madeira, Porto Santo and Desertas; 2023. |
+| SRAAC / Government of the Azores | `PT_AZORES_SMG_ORTHO_2024_WMS` | RGB orthophoto | 0.1 m | São Miguel; 2024 with a 2021 Lagoa do Fogo patch. |
+| SRAAC / Government of the Azores | `PT_AZORES_SMA_ORTHO_2024_WMS` | RGB orthophoto | 0.1 m | Santa Maria; 2024. |
+| SRAAC / Government of the Azores | `PT_AZORES_TER_ORTHO_2024_WMS` | RGB orthophoto | 0.1 m | Terceira; 2024. |
+| SRAAC / Government of the Azores | `PT_AZORES_GRA_ORTHO_2024_WMS` | RGB orthophoto | 0.1 m | Graciosa; 2024. |
+| SRAAC / Government of the Azores | `PT_AZORES_SJO_ORTHO_2024_WMS` | RGB orthophoto | 0.1 m | São Jorge; 2024. |
+| SRAAC / Government of the Azores | `PT_AZORES_PIC_ORTHO_2024_WMS` | RGB orthophoto | 0.1 m | Pico; 2024. |
+| SRAAC / Government of the Azores | `PT_AZORES_FAI_ORTHO_2024_WMS` | RGB orthophoto | 0.1 m | Faial; 2024. |
+| SRAAC / Government of the Azores | `PT_AZORES_FLO_ORTHO_2024_WMS` | RGB orthophoto | 0.1 m | Flores; 2024. |
+| SRAAC / Government of the Azores | `PT_AZORES_COR_ORTHO_2024_WMS` | RGB orthophoto | 0.1 m | Corvo; 2024. |
+
+**Access:** original elevation GeoTIFFs require a free [DGT CDD account](https://cdd.dgterritorio.gov.pt/).
+Use **Connect Account** in BlenderTerrain preferences. **Remember account on this
+computer** restores it between sessions through the system password manager;
+Linux requires Secret Service and `secret-tool`. **Forget Saved Account** removes
+it. Mapterhorn and orthophotos require no account; imagery is delivered as RGB
+WMS windows, not the original RGB+NIR files.
+
+**Limits:** Mapterhorn terrain is already reprojected and encoded in elevation
+tiles; it does not preserve the original GeoTIFF grid and supplies no Portuguese
+DSM. Its Madeira source is 10 m, distinct from the regional 5 m model, which is not
+integrated. DGT survey dates and regional image coverage vary locally. CDD access
+follows the official portal workflow rather than a documented automation API;
+portal changes may require an adapter update.
+
+**Sources:** [DGT relief models](https://www.dgterritorio.gov.pt/atividades/cartografia/cartografia-topografica/modelos-digitais),
+[DGT orthophoto metadata](https://snig.dgterritorio.gov.pt/rndg/srv/api/records/96d83932-f957-40d6-a2ea-3a25751c4b2d),
+[Mapterhorn attribution](https://mapterhorn.com/attribution/) and [data access](https://mapterhorn.com/data-access/),
+[Madeira orthophoto metadata](https://snig.dgterritorio.gov.pt/rndg/srv/api/records/08c3bd64-ccd2-4bde-a8b2-b915bff64dd9).
+Official Azores dataset and service links are listed per product in the catalog.
 
 ## France — IGN Géoplateforme
 
@@ -164,7 +222,11 @@ can still list a candidate near a dependency; that does not establish data cover
 | Scottish Public Sector LiDAR | `GB_SCT_SRSP_PHASE1_DSM` | DSM | 1 m | Same Phase 1 scope; missing tiles and NoData are checked. |
 | OSNI | `GB_NIR_OSNI_10M_DTM` | DTM | 10 m | Open-data sheet archive; stereo-derived terrain, not 1 m LiDAR. |
 
-**Access:** England uses WCS 2.0.1 GeoTIFF subsets. Wales uses published Float32
+**Access:** England last-return DSM uses original 2022 composite GeoTIFFs from the
+official survey portal: only intersecting 5 km tiles are downloaded, at native 1 m
+spacing in EPSG:27700. ZIPs, GeoTIFFs and source URLs are cached; no alternate
+product or lower resolution is substituted. England DTM retains WCS 2.0.1 subsets.
+Wales uses published Float32
 COGs; Scotland uses Phase 1 GeoTIFF tiles. OSNI reads TIFF members from grouped
 ZIP archives with range access. Other Scottish phases are not integrated.
 
@@ -259,6 +321,10 @@ acquisition year and modification notice appropriate to each render or export.
 | --- | --- | --- |
 | IGN/CNIG and PNOA | [IGN terms, compatible with CC BY 4.0](https://www.ign.es/resources/licencia/Condiciones_licenciaUso_IGN.pdf) | Product, date and IGN / contributing producers; identify derived work where applicable. |
 | IGN France | [Licence Ouverte 2.0](https://www.data.gouv.fr/pages/legal/licences/etalab-2-0) | IGN, source and update date. |
+| DGT Portugal | [CC BY 4.0, official orthophoto record](https://snig.dgterritorio.gov.pt/rndg/srv/api/records/96d83932-f957-40d6-a2ea-3a25751c4b2d) | `Fonte: Direção-Geral do Território (DGT)`; identify cropping/reprojection and retain the license reference. |
+| Mapterhorn Portuguese terrain | [Source licenses and attribution](https://mapterhorn.com/attribution/) | DGT for mainland terrain; Instituto Geográfico Português / madeira.gov.pt for the Madeira source. Identify decoding and reprojection. |
+| DROTe Madeira orthophotos | [Official SNIG record: public access and use without conditions](https://snig.dgterritorio.gov.pt/rndg/srv/api/records/08c3bd64-ccd2-4bde-a8b2-b915bff64dd9) | `Fonte: DROTe`; identify cropping and reprojection. No named CC license is assumed. |
+| SRAAC / Government of the Azores orthophotos | [Official dataset record, CC BY 4.0](https://dados.gov.pt/pt/datasets/ortofotomapas-com-resolucao-10-cm-da-ilha-de-sao-miguel-2024-regiao-autonoma-dos-acores-raa/) | Name the regional government, source edition and modifications; retain the CC BY 4.0 reference. |
 | UK selectable elevation products | [OGL 3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/) as recorded per dataset | Named agency and required copyright notice; this does not license unrelated UK imagery or every Scottish campaign. |
 | swisstopo | [swisstopo OGD terms](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) | `© swisstopo`; additional Planet credit for relevant SWISSIMAGE lake areas. |
 | GEDTM30 | [Project license and citation](https://github.com/openlandmap/GEDTM30), catalogued as CC BY 4.0 | OpenGeoHub Foundation and product citation; retain accompanying water-mask provenance. |
