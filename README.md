@@ -35,9 +35,7 @@ detail vary by survey; grid spacing is not a guarantee of positional or height a
 | Area | Elevation | Imagery |
 | --- | --- | --- |
 | Spain | IGN/CNIG terrain and surface models down to **0.5 m** where surveyed | PNOA orthophotos, **0.25 m** catalog reference, varying by flight |
-| Mainland Portugal | Original DGT terrain and surface models, **0.5 m / 2 m** with a free DGT account; anonymous derived terrain via Mapterhorn | DGT 2025 RGB orthophotos through WMS, **0.25 m** |
-| Portugal: Madeira region | Madeira island terrain via Mapterhorn, **10 m**; global models elsewhere | Regional orthophotos, **0.1 m**, for Madeira, Porto Santo and Desertas |
-| Portugal: Azores | Original DGT CDD terrain and surface models, **1 m / 5 m / 10 m** with a free account, where published | Regional orthophotos, **0.1 m**, for all nine islands; source editions detailed in the coverage guide |
+| Portugal | Terrain and surface models down to **0.5 m** on the mainland and **1 m** in the Azores with a free DGT account; Madeira terrain **10 m** | Mainland orthophotos **0.25 m**; Madeira region and Azores **0.1 m**, where covered |
 | Metropolitan France and Corsica | RGE ALTI terrain **1 m**, MNS-Correl surface **0.5 m** | BD ORTHO **0.2 m** |
 | Switzerland | swisstopo terrain and surface models down to **0.5 m** | SWISSIMAGE **0.1 m** grid, typically **0.2–0.25 m** effective detail in Alpine areas |
 | United Kingdom | **1 m** in England, Wales and selected Scottish survey areas. Northern Ireland terrain **10 m** | Global satellite imagery or a local orthophoto |
