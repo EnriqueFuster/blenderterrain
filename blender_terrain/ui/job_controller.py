@@ -569,9 +569,13 @@ def _launch_worker(
     properties.job_progress = 0.0
     properties.job_message = message
     properties.job_event_history = json.dumps([{"message": message, "progress": 0.0}])
+    properties.delivery_metrics_summary = ""
     properties.last_job_path = str(job_path)
     properties.last_job_mode = mode
-    if mode in {"provider_discovery", "local_discovery", "imagery_discovery"}:
+    if mode in {
+        "provider_discovery", "local_discovery", "imagery_discovery",
+        "acquisition", "local_delivery",
+    }:
         properties.discovery_summary = ""
     if not bpy.app.timers.is_registered(_poll_active_job):
         bpy.app.timers.register(_poll_active_job, first_interval=_POLL_INTERVAL_SECONDS)

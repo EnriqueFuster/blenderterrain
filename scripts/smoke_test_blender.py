@@ -138,6 +138,35 @@ def check_dataset_folder_access(extension, controller):
     assert reports[-1] == ({"ERROR"}, "Cannot open folder")
 
 
+def check_job_activity_reset(extension):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    controller = extension.blender_terrain.ui.job_controller
+    context = SimpleNamespace(scene=SimpleNamespace(name="activity-fixture"))
+    timers = SimpleNamespace(is_registered=lambda callback: False, register=Mock())
+    fake_bpy = SimpleNamespace(app=SimpleNamespace(binary_path="blender", timers=timers))
+    job = SimpleNamespace(plan=SimpleNamespace(selections=SimpleNamespace(selections=())))
+    for mode in ("acquisition", "local_delivery"):
+        properties = SimpleNamespace(
+            discovery_summary="Previous French data sources",
+            delivery_metrics_summary="Completed in 48.3 s; reused 0 cached files",
+        )
+        with (
+            TemporaryDirectory() as temporary,
+            patch.object(controller, "bpy", fake_bpy),
+            patch.object(controller.subprocess, "Popen", return_value=Mock()),
+            patch.object(controller, "read_acquisition_job", return_value=job),
+            patch.object(controller, "_request_key", return_value="fixture"),
+        ):
+            try:
+                controller._launch_worker(context, properties, mode, "Starting", Path(temporary))
+                assert properties.delivery_metrics_summary == ""
+                assert properties.discovery_summary == ""
+            finally:
+                controller._active_job = None
+
+
 def check_map_browser_launch(extension):
     from types import SimpleNamespace
     from unittest.mock import Mock, patch
@@ -585,6 +614,7 @@ def main() -> None:
             check_dataset_folder_access(extension, job_controller)
             check_workflow_regressions(extension, job_controller)
             check_provider_account_lifecycle(extension)
+            check_job_activity_reset(extension)
             check_map_browser_launch(extension)
             check_map_validation_failure(extension)
             check_morocco_preflight()
