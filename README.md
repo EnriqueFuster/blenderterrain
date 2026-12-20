@@ -20,9 +20,7 @@ The resulting terrain provides a geographic base for geospatial visualization,
 architecture and landscape design, reconstruction of real locations, masterplanning
 and audiovisual production.
 
-> **Demo video / GIF placeholder**
->
-> A short demonstration of choosing an area, preparing data and creating terrain.
+https://github.com/user-attachments/assets/a6c5e108-90ac-4955-a260-9287cdbbd15f
 
 [Data coverage by country and product](docs/README.md) ·
 [Installation](#installation) ·
@@ -131,8 +129,11 @@ diagnostics are opt-in and separate from the default test suite.
 
 ## Gallery
 
-> **Render example 1 placeholder** — high-resolution national terrain and orthophotography.
 
-> **Render example 2 placeholder** — coastal terrain with composed bathymetry.
+![Terrain render of Ordesa Valley in the Spanish Pyrenees](docs/media/ordesa-valley-spain.webp)
 
-> **Render example 3 placeholder** — worldwide terrain with satellite imagery.
+
+![Terrain render of Portsmouth and its harbour in England](docs/media/portsmouth-england.webp)
+
+
+![Terrain render of Valencia and its port in Spain](docs/media/valencia-spain.webp)

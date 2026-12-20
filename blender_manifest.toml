@@ -68,6 +68,7 @@ paths_exclude_pattern = [
   "/*.egg-info/",
   "/build/",
   "/dist/",
+  "/docs/media/",
   "/scripts/",
   "/tests/",
   "/.gitattributes",
