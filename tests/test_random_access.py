@@ -10,7 +10,12 @@ from urllib.request import Request
 
 import pytest
 
-from blender_terrain.errors import DownloadIntegrityError, NoCoverageError
+from blender_terrain.errors import (
+    DownloadIntegrityError,
+    JobCancelled,
+    NoCoverageError,
+    ProviderUnavailableError,
+)
 from blender_terrain.io.random_access import HttpRangeReader, RandomAccessIO
 
 
@@ -42,6 +47,95 @@ class BytesRangeOpener:
         self.calls.append((start, end))
         status = 206 if self.honor_range else 200
         return RangeResponse(self.payload[start : end + 1], start, len(self.payload), status)
+
+
+@pytest.mark.parametrize("failure", [
+    TimeoutError("timed out"),
+    HTTPError("https://data.example.test/source.tif", 503, "Unavailable", {}, None),
+])
+def test_recovers_a_transient_range_failure_without_losing_cached_bytes(tmp_path, failure):
+    payload = bytes(range(128))
+
+    class FlakyOpener(BytesRangeOpener):
+        fail_next = False
+        attempts = 0
+
+        def open(self, request, timeout):
+            self.attempts += 1
+            if self.fail_next:
+                self.fail_next = False
+                raise failure
+            return super().open(request, timeout)
+
+    opener = FlakyOpener(payload)
+    waits = []
+    reader = HttpRangeReader(
+        "https://data.example.test/source.tif", tmp_path,
+        allowed_hosts=frozenset({"data.example.test"}), maximum_source_bytes=1024,
+        block_bytes=16, opener=opener, sleeper=waits.append,
+    )
+    opener.fail_next = True
+    assert reader.read(0, 32) == payload[:32]
+    assert reader.read(0, 32) == payload[:32]
+    assert opener.attempts == 3
+    assert opener.calls == [(0, 15), (16, 31)]
+    assert waits == [0.5]
+
+
+def test_reports_host_and_timeout_after_bounded_range_retries(tmp_path):
+    calls = []
+    waits = []
+
+    class Offline:
+        def open(self, request, timeout):
+            calls.append(request)
+            raise TimeoutError("timed out")
+
+    with pytest.raises(
+        ProviderUnavailableError, match=r"data\.example\.test.*3 attempts.*timed out",
+    ):
+        HttpRangeReader(
+            "https://data.example.test/source.tif", tmp_path,
+            allowed_hosts=frozenset({"data.example.test"}), maximum_source_bytes=1024,
+            opener=Offline(), sleeper=waits.append,
+        )
+    assert len(calls) == 3
+    assert waits == [0.5, 1.0]
+    assert not list(tmp_path.rglob("*.bin"))
+
+
+def test_larger_range_batches_preserve_existing_cache_blocks(tmp_path):
+    payload = bytes(range(256)) * 20_480  # Five MiB, independent of the batching policy.
+    opener = BytesRangeOpener(payload)
+    reader = HttpRangeReader(
+        "https://data.example.test/source.tif", tmp_path,
+        allowed_hosts=frozenset({"data.example.test"}), maximum_source_bytes=len(payload),
+        opener=opener, maximum_request_bytes=4 * 1024 * 1024,
+    )
+    assert reader.read(0, len(payload)) == payload
+    assert len(opener.calls) == 3  # Header, four MiB, remaining bytes.
+    assert max(end-start+1 for start, end in opener.calls) == 4 * 1024 * 1024
+    previous = len(opener.calls)
+    assert reader.read(32_000, 2_000_000) == payload[32_000:2_032_000]
+    assert len(opener.calls) == previous
+
+
+def test_cancellation_stops_retries_after_a_range_timeout(tmp_path):
+    attempts = []
+    waits = []
+
+    class Offline:
+        def open(self, request, timeout):
+            attempts.append(request)
+            raise TimeoutError("timed out")
+
+    with pytest.raises(JobCancelled):
+        HttpRangeReader(
+            "https://data.example.test/source.tif", tmp_path,
+            allowed_hosts=frozenset({"data.example.test"}), maximum_source_bytes=1024,
+            opener=Offline(), sleeper=waits.append, cancellation_requested=lambda: bool(waits),
+        )
+    assert len(attempts) == 1
 
 
 def test_reports_source_size_limit_separately_from_invalid_http_ranges(tmp_path: Path) -> None:

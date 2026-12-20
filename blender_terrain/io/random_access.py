@@ -5,8 +5,11 @@ from __future__ import annotations
 import hashlib
 import io
 import re
+import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from http.client import IncompleteRead
 from pathlib import Path
 from threading import BoundedSemaphore
 from typing import Any, Protocol
@@ -15,9 +18,10 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import uuid4
 
-from ..errors import DownloadIntegrityError, NoCoverageError, ProviderUnavailableError
+from ..errors import DownloadIntegrityError, JobCancelled, NoCoverageError, ProviderUnavailableError
 from . import HTTP_USER_AGENT
 from .atomic import finalize_part
+from .http_download import _retry_after_seconds
 
 _CONTENT_RANGE = re.compile(r"bytes (\d+)-(\d+)/(\d+)")
 # A shared cap prevents nested or simultaneous readers from multiplying requests.
@@ -117,6 +121,9 @@ class HttpRangeReader:
         timeout_seconds: float = 30.0,
         opener: RangeOpener | None = None,
         cache_key: str | None = None,
+        maximum_request_bytes: int = 1_048_576,
+        sleeper: Callable[[float], None] = time.sleep,
+        cancellation_requested: Callable[[], bool] = lambda: False,
     ) -> None:
         parsed = urlsplit(url)
         if (
@@ -126,7 +133,8 @@ class HttpRangeReader:
             or parsed.password
         ):
             raise ValueError("Remote raster URL is not an allowlisted HTTPS source")
-        if maximum_source_bytes <= 0 or block_bytes <= 0 or timeout_seconds <= 0:
+        if (maximum_source_bytes <= 0 or block_bytes <= 0 or timeout_seconds <= 0
+                or maximum_request_bytes <= 0):
             raise ValueError("Remote random-access limits must be positive")
         self.url = url
         if cache_key is not None and not cache_key:
@@ -136,6 +144,9 @@ class HttpRangeReader:
         )
         self._maximum_source_bytes = maximum_source_bytes
         self._block_bytes = block_bytes
+        self._maximum_request_bytes = maximum_request_bytes
+        self._sleeper = sleeper
+        self._cancellation_requested = cancellation_requested
         self._timeout_seconds = timeout_seconds
         self._opener = opener or build_opener(_NoRedirects())
         first, total = self._fetch(0, block_bytes)
@@ -157,7 +168,7 @@ class HttpRangeReader:
         blocks: dict[int, bytes] = {}
         batches: list[list[int]] = []
         # Merge adjacent misses to amortize HTTP/TLS latency without overfetching.
-        maximum_batch_blocks = max(1, 1_048_576 // self._block_bytes)
+        maximum_batch_blocks = max(1, self._maximum_request_bytes // self._block_bytes)
         for index in sorted(required_blocks):
             path = self._block_path(index)
             expected = min(self._block_bytes, self.size - index * self._block_bytes)
@@ -199,6 +210,48 @@ class HttpRangeReader:
         return blocks
 
     def _fetch(self, offset: int, length: int) -> tuple[bytes, int]:
+        host = urlsplit(self.url).hostname
+        for attempt in range(3):
+            if self._cancellation_requested():
+                raise JobCancelled("Remote raster read was cancelled")
+            try:
+                return self._fetch_once(offset, length)
+            except HTTPError as exc:
+                if exc.code == 404:
+                    raise NoCoverageError("Remote raster has no data for this area") from None
+                message = f"Remote raster at {host} returned HTTP {exc.code}"
+                if exc.code not in {408, 500, 502, 503, 504} or attempt == 2:
+                    if attempt == 2:
+                        message += "; failed after 3 attempts"
+                    raise ProviderUnavailableError(message) from None
+                delay = max(0.5 * (2**attempt),
+                            _retry_after_seconds(exc.headers.get("Retry-After")))
+                if delay > 30:
+                    raise ProviderUnavailableError(
+                        f"{message}; retry after {delay:g} seconds"
+                    ) from None
+                self._wait_before_retry(delay)
+            except (OSError, IncompleteRead) as exc:
+                if attempt == 2:
+                    cause = getattr(exc, "reason", exc)
+                    reason = (
+                        "timed out" if isinstance(cause, TimeoutError) else type(cause).__name__
+                    )
+                    raise ProviderUnavailableError(
+                        f"Remote raster at {host} failed after 3 attempts: {reason}"
+                    ) from exc
+                self._wait_before_retry(0.5 * (2**attempt))
+        raise AssertionError("Range retry loop did not terminate")
+
+    def _wait_before_retry(self, seconds: float) -> None:
+        while seconds > 0:
+            if self._cancellation_requested():
+                raise JobCancelled("Remote raster read was cancelled")
+            interval = min(1.0, seconds)
+            self._sleeper(interval)
+            seconds -= interval
+
+    def _fetch_once(self, offset: int, length: int) -> tuple[bytes, int]:
         request = Request(
             self.url,
             headers={
@@ -207,22 +260,13 @@ class HttpRangeReader:
                 "Accept-Encoding": "identity",
             },
         )
-        try:
-            with _HTTP_CONNECTIONS, self._opener.open(
-                request, timeout=self._timeout_seconds
-            ) as response:
-                status = getattr(response, "status", None)
-                content_range = response.headers.get("Content-Range", "")
-                match = _CONTENT_RANGE.fullmatch(content_range)
-                payload = response.read(length + 1)
-        except HTTPError as exc:
-            if exc.code == 404:
-                raise NoCoverageError("Remote raster has no data for this area") from None
-            raise ProviderUnavailableError(
-                f"Remote raster range request returned HTTP {exc.code}"
-            ) from None
-        except OSError as exc:
-            raise ProviderUnavailableError("Remote raster range request failed") from exc
+        with _HTTP_CONNECTIONS, self._opener.open(
+            request, timeout=self._timeout_seconds
+        ) as response:
+            status = getattr(response, "status", None)
+            content_range = response.headers.get("Content-Range", "")
+            match = _CONTENT_RANGE.fullmatch(content_range)
+            payload = response.read(length + 1)
         if status != 206 or match is None:
             raise DownloadIntegrityError("Remote raster source did not honor HTTP Range")
         start, end, total = (int(value) for value in match.groups())

@@ -103,7 +103,7 @@ class SwisstopoImageryAcquirer:
     ) -> None:
         self._catalog = catalog or load_bundled_catalog()
         self._stac = stac or SwisstopoCatalogClient()
-        self._reader_factory = reader_factory or _remote_imagery_reader
+        self._reader_factory = reader_factory
 
     def acquire(
         self,
@@ -156,8 +156,11 @@ class SwisstopoImageryAcquirer:
                 used.append((item, asset))
                 continue
             # Raw bytes belong to an immutable asset, not to an ROI or output grid.
-            source_reader = self._reader_factory(
-                asset, cache_directory / selection.provider_id / product.id / "ranges" / stem
+            ranges = cache_directory / selection.provider_id / product.id / "ranges" / stem
+            source_reader = (
+                self._reader_factory(asset, ranges)
+                if self._reader_factory is not None
+                else _remote_imagery_reader(asset, ranges, cancellation_requested)
             )
             _validate_imagery_reader(source_reader, asset)
             overlap = intersect_projected_bounds(
@@ -291,7 +294,8 @@ def _cached_windows(index_path: Path, stem: str) -> tuple[Path, ...]:
 
 
 def _remote_imagery_reader(
-    asset: SwisstopoAsset, cache_directory: Path
+    asset: SwisstopoAsset, cache_directory: Path,
+    cancellation_requested: Callable[[], bool] = lambda: False,
 ) -> BigTiffFloatTileReader:
     return open_float_tile_reader(
         HttpRangeReader(
@@ -299,6 +303,8 @@ def _remote_imagery_reader(
             cache_directory,
             allowed_hosts=frozenset({ASSET_HOST}),
             maximum_source_bytes=_MAXIMUM_SOURCE_BYTES,
+            maximum_request_bytes=4 * 1024 * 1024,
+            cancellation_requested=cancellation_requested,
             cache_key=asset.sha256,
         )
     )
