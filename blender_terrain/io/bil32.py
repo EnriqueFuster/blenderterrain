@@ -8,6 +8,7 @@ import math
 import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from uuid import uuid4
 
 import numpy as np
 from numpy.typing import NDArray
@@ -152,7 +153,7 @@ def write_bil32_metadata(path: Path, metadata: Bil32Metadata) -> Path:
     """Atomically create the provenance sidecar adjacent to an existing BIL."""
 
     destination = _metadata_path(path)
-    part = destination.with_name(destination.name + ".part")
+    part = destination.with_name(f"{destination.name}.{uuid4().hex}.part")
     if destination.exists() or part.exists():
         raise RasterFormatError("Refusing to overwrite BIL32 provenance")
     encoded = json.dumps(

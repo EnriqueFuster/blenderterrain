@@ -14,10 +14,6 @@ import numpy as np
 from blender_terrain.core import BBoxWGS84, ProcessedElevationTile, create_import_plan
 from blender_terrain.core.grid import tile_grid
 from blender_terrain.errors import CatalogContractChanged, ProviderUnavailableError
-from blender_terrain.jobs.cnig import (
-    run_cnig_availability_job as run_availability_job,
-)
-from blender_terrain.jobs.cnig import run_cnig_discovery_job as run_discovery_job
 from blender_terrain.jobs.local import run_local_delivery_job
 from blender_terrain.jobs.models import DiscoveryJob, JobState
 from blender_terrain.jobs.storage import (
@@ -26,8 +22,13 @@ from blender_terrain.jobs.storage import (
     request_cancellation,
     write_discovery_job,
 )
-from blender_terrain.models import CatalogItem, CatalogPage, DatasetProduct, ProjectedBounds
-from blender_terrain.providers.spain_crs import split_spain_bbox_by_utm_zone
+from blender_terrain.models import ProjectedBounds
+from blender_terrain.providers.spain.cnig_jobs import (
+    run_cnig_availability_job as run_availability_job,
+)
+from blender_terrain.providers.spain.cnig_jobs import run_cnig_discovery_job as run_discovery_job
+from blender_terrain.providers.spain.cnig_models import CatalogItem, CatalogPage, DatasetProduct
+from blender_terrain.providers.spain.spain_crs import split_spain_bbox_by_utm_zone
 
 
 class FakeProvider:
@@ -198,6 +199,18 @@ class DiscoveryJobStorageTests(unittest.TestCase):
 
 
 class DiscoveryWorkerTests(unittest.TestCase):
+    def test_source_discovery_is_independent_of_output_pixel_budget(self) -> None:
+        with TemporaryDirectory() as temporary_directory:
+            path = Path(temporary_directory) / "job.json"
+            requested = replace(
+                job(), elevation_resolution_metres=2.0, use_imagery=True,
+                imagery_gsd_metres=0.25, maximum_elevation_samples=10_000,
+                maximum_imagery_pixels=1,
+            )
+            write_discovery_job(path, requested)
+            self.assertEqual(run_discovery_job(path, FakeProvider), JobState.COMPLETE)
+            self.assertEqual(read_discovery_job(path), requested)
+
     def test_checks_availability_for_every_elevation_product(self) -> None:
         with TemporaryDirectory() as temporary_directory:
             directory = Path(temporary_directory)
@@ -249,7 +262,7 @@ class DiscoveryWorkerTests(unittest.TestCase):
             )
             self.assertEqual([event["sequence"] for event in events], [0, 1, 2])
             result = json.loads((directory / "result.json").read_text(encoding="utf-8"))
-            self.assertEqual(result["schema_version"], 2)
+            self.assertEqual(result["schema_version"], 3)
             self.assertEqual(result["state"], "COMPLETE")
             self.assertIn("task_id", result)
             self.assertIn("import_id", result)

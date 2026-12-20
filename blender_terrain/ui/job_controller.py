@@ -30,7 +30,7 @@ from ..core import (
     inspect_local_imagery,
     resolve_local_elevation_paths,
 )
-from ..errors import JobFormatError, UserInputError
+from ..errors import BlenderTerrainError, JobFormatError, UserInputError
 from ..jobs.acquisition_job import AcquisitionJob
 from ..jobs.models import DiscoveryJob, JobState
 from ..jobs.storage import (
@@ -41,11 +41,14 @@ from ..jobs.storage import (
     write_acquisition_job,
     write_discovery_job,
 )
-from ..models import DatasetProduct
-from ..providers.copernicus_dem import GLO30_PRODUCT_ID, glo30_tiles_for_roi
-from ..providers.gebco import PRODUCT_ID as GEBCO_PRODUCT_ID
-from ..providers.gedtm30 import GEDTM30_PRODUCT_ID
-from ..providers.worldcover import PRODUCT_ID as WORLDCOVER_PRODUCT_ID
+from ..providers.registry import (
+    imagery_temporal_policy,
+    source_discovery_summary,
+    supports_catalog_availability,
+    supports_imagery_discovery,
+    worker_session_data,
+)
+from .properties import has_roi_input, requested_elevation_resolution, requested_imagery_options
 
 _POLL_INTERVAL_SECONDS = 0.25
 _TERMINAL_STATES = {
@@ -70,9 +73,23 @@ class _ActiveJob:
     result_applied: bool = False
     event_offset: int = 0
     started_monotonic: float = 0.0
+    request_key: str = ""
+    stale: bool = False
 
 
 _active_job: _ActiveJob | None = None
+
+
+def _request_key(properties: Any) -> str:
+    """Bind worker results to geometry and settings, rather than only its bbox."""
+    names = (
+        "roi_geometry_json", "roi_input_mode", "west", "south", "east", "north",
+        "elevation_source", "product", "imagery_product", "elevation_resolution", "imagery_gsd",
+        "imagery_start_date", "imagery_end_date", "imagery_max_cloud", "bathymetry_mode",
+        "tiling_mode", "manual_tile_rows", "manual_tile_columns", "resource_profile",
+        "local_elevation_path", "local_imagery_path",
+    )
+    return json.dumps([getattr(properties, name) for name in names], separators=(",", ":"))
 
 
 def configure(extension_package: str) -> None:
@@ -98,10 +115,10 @@ def recover_interrupted_jobs() -> int:
         properties.job_state = JobState.INVALID_DATA.value
         properties.job_progress = 1.0
         properties.job_message = "Previous background task was interrupted; retry when ready"
-        if mode in {"cnig_discovery", "local_discovery"}:
+        if mode in {"provider_discovery", "local_discovery", "imagery_discovery"}:
             properties.discovery_ready = False
             properties.discovery_summary = ""
-        elif mode == "cnig_availability":
+        elif mode == "provider_availability":
             properties.product_availability_json = "[]"
             properties.product_availability_summary = ""
         else:
@@ -127,6 +144,49 @@ def _recover_interrupted_jobs_on_timer() -> None:
     recover_interrupted_jobs()
 
 
+_automatic_check_due = 0.0
+_automatic_check_scene = ""
+
+
+def schedule_source_check(context: bpy.types.Context) -> None:
+    """Debounce edits and run validation on Blender's main thread."""
+
+    global _automatic_check_due, _automatic_check_scene
+    if context.scene is None or not has_roi_input(context.scene.blender_terrain_roi):
+        return
+    _automatic_check_scene = context.scene.name
+    _automatic_check_due = time.monotonic() + 0.8
+    if not bpy.app.timers.is_registered(_automatic_source_check):
+        bpy.app.timers.register(_automatic_source_check, first_interval=0.8)
+
+
+def _automatic_source_check() -> float | None:
+    remaining = _automatic_check_due - time.monotonic()
+    if remaining > 0:
+        return remaining
+    if bpy.context.scene is None or bpy.context.scene.name != _automatic_check_scene:
+        return None
+    properties = bpy.context.scene.blender_terrain_roi
+    if not has_roi_input(properties):
+        return None
+    if properties.job_active:
+        return 0.5
+    try:
+        needs_validation = not properties.is_valid or (
+            not properties.output_plan_ready and not properties.output_budget_message
+        )
+        if needs_validation and bpy.ops.blender_terrain.validate_roi() != {"FINISHED"}:
+            return None
+        if not properties.discovery_ready and (
+            bpy.app.online_access or properties.elevation_source == "LOCAL"
+        ):
+            start_discovery(bpy.context)
+    except (BlenderTerrainError, RuntimeError, OSError, ValueError) as exc:
+        properties.validation_message = str(exc).removeprefix("Error: ")
+        properties.job_message = properties.validation_message
+    return None
+
+
 def start_discovery(context: bpy.types.Context) -> None:
     """Persist the current request and launch a factory-startup Blender worker."""
 
@@ -142,41 +202,52 @@ def start_discovery(context: bpy.types.Context) -> None:
             "Starting local raster validation",
         )
         return
+    if properties.imagery_product != "NONE" and supports_imagery_discovery(
+        properties.imagery_product
+    ):
+        _start_imagery_discovery_worker(context, properties)
+        return
     product = load_bundled_catalog().product(properties.product)
-    if product.provider_id != "ign_cnig":
+    if not supports_catalog_availability(product.provider_id):
         region = RegionOfInterest.from_geojson_geometry(json.loads(properties.roi_geometry_json))
-        count = (
-            len(glo30_tiles_for_roi(region.bounds))
-            if properties.product == GLO30_PRODUCT_ID
-            else 0
-        )
+        count, summary = source_discovery_summary(product, region.bounds)
         properties.discovered_file_count = count
-        if properties.product == GLO30_PRODUCT_ID:
-            properties.discovery_summary = f"{count} Copernicus GLO-30 tile(s) required"
-        elif properties.product == GEDTM30_PRODUCT_ID:
-            properties.discovery_summary = "GEDTM30 elevation and uncertainty windows required"
-        else:
-            properties.discovery_summary = (
-                f"{product.name} WMS windows required; valid pixels are confirmed during download"
-            )
-        if properties.bathymetry_mode == "GEBCO":
-            properties.discovery_summary += "; GEBCO elevation and quality windows required"
+        properties.discovery_summary = summary
+        if properties.bathymetry_mode != "NONE":
+            bathymetry = load_bundled_catalog().product(properties.bathymetry_mode)
+            properties.discovery_summary += f"; {bathymetry.name} source windows required"
         if properties.imagery_product != "NONE":
             properties.discovery_summary += f"; {properties.imagery_product} imagery required"
         properties.discovery_ready = True
         properties.job_state = JobState.COMPLETE.value
         properties.job_progress = 1.0
-        properties.job_message = "Selected raster sources resolved from the confirmed ROI"
+        properties.job_message = (
+            "Source windows estimated; valid pixels are checked during download"
+        )
         return
-    _start_worker(context, properties, "cnig_discovery", "Starting CNIG source discovery")
+    _start_worker(
+        context,
+        properties,
+        "provider_discovery",
+        "Starting provider source discovery",
+    )
 
 
 def start_delivery(context: bpy.types.Context) -> None:
-    """Launch elevation and optional PNOA delivery in a background worker."""
+    """Launch confirmed data acquisition in a background worker."""
 
     properties = context.scene.blender_terrain_roi
     if not properties.is_valid or not properties.discovery_ready:
         raise UserInputError("Discover the current sources before downloading data")
+    if not properties.output_plan_ready:
+        raise UserInputError(
+            properties.output_budget_message or "Validate the output settings first"
+        )
+    if (
+        properties.elevation_source == "ONLINE"
+        and properties.imagery_kind != "NONE" and properties.imagery_product == "NONE"
+    ):
+        raise UserInputError("Choose an imagery source or select No Imagery")
     properties.delivery_summary = ""
     if properties.elevation_source != "LOCAL":
         _start_acquisition_worker(context, properties)
@@ -192,34 +263,63 @@ def _start_acquisition_worker(context: bpy.types.Context, properties: Any) -> No
         raise UserInputError("Another BlenderTerrain job is already running")
     if not bpy.app.online_access:
         raise UserInputError("Blender online access is disabled in Preferences")
-    region = RegionOfInterest.from_geojson_geometry(json.loads(properties.roi_geometry_json))
-    plan = _acquisition_plan_from_properties(properties, region)
-    product = load_bundled_catalog().product(properties.product)
     cache_directory = configured_cache_directory(context)
     task_id = str(uuid4())
     if not properties.import_id:
         properties.import_id = str(uuid4())
     job_directory = cache_directory / "jobs" / task_id
-    elevation_limit, imagery_limit = RESOURCE_PROFILES[properties.resource_profile]
     write_acquisition_job(
         job_directory / "job.json",
-        AcquisitionJob(
-            task_id,
-            properties.import_id,
-            plan,
-            elevation_limit,
-            region,
-            properties.manual_tile_rows if properties.tiling_mode == "MANUAL" else None,
-            properties.manual_tile_columns if properties.tiling_mode == "MANUAL" else None,
-            imagery_limit,
-        ),
+        _acquisition_job_from_properties(properties, task_id),
     )
     _launch_worker(
         context,
         properties,
         "acquisition",
-        f"Starting {product.name} acquisition",
+        f"Starting {properties.product} acquisition",
         job_directory,
+    )
+
+
+def _start_imagery_discovery_worker(context: bpy.types.Context, properties: Any) -> None:
+    """Launch dynamic imagery discovery without blocking Blender's UI."""
+
+    global _active_job
+    if _active_job is not None:
+        raise UserInputError("Another BlenderTerrain job is already running")
+    if not bpy.app.online_access:
+        raise UserInputError("Blender online access is disabled in Preferences")
+    cache_directory = configured_cache_directory(context)
+    task_id = str(uuid4())
+    if not properties.import_id:
+        properties.import_id = str(uuid4())
+    job_directory = cache_directory / "jobs" / task_id
+    write_acquisition_job(
+        job_directory / "job.json",
+        _acquisition_job_from_properties(properties, task_id),
+    )
+    _launch_worker(
+        context,
+        properties,
+        "imagery_discovery",
+        "Searching imagery scenes",
+        job_directory,
+    )
+
+
+def _acquisition_job_from_properties(properties: Any, task_id: str) -> AcquisitionJob:
+    region = RegionOfInterest.from_geojson_geometry(json.loads(properties.roi_geometry_json))
+    plan = _acquisition_plan_from_properties(properties, region)
+    elevation_limit, imagery_limit = RESOURCE_PROFILES[properties.resource_profile]
+    return AcquisitionJob(
+        task_id,
+        properties.import_id,
+        plan,
+        elevation_limit,
+        region,
+        properties.manual_tile_rows if properties.tiling_mode == "MANUAL" else None,
+        properties.manual_tile_columns if properties.tiling_mode == "MANUAL" else None,
+        imagery_limit,
     )
 
 
@@ -230,9 +330,7 @@ def _acquisition_plan_from_properties(properties: Any, region: RegionOfInterest)
     product = catalog.product(properties.product)
     layer = LayerRequest(
         product.capabilities.kind,
-        None
-        if properties.elevation_resolution == "AUTO"
-        else float(properties.elevation_resolution),
+        requested_elevation_resolution(properties),
     )
     layers = [layer]
     selections = [
@@ -244,10 +342,13 @@ def _acquisition_plan_from_properties(properties: Any, region: RegionOfInterest)
             True,
         )
     ]
-    candidate_sets = [discover_candidates(catalog, region.bounds, product.capabilities.kind)]
-    if properties.bathymetry_mode == "GEBCO":
-        bathymetry_product = catalog.product(GEBCO_PRODUCT_ID)
-        bathymetry_layer = LayerRequest(DatasetKind.BATHYMETRY, 463.0)
+    candidate_sets = [discover_candidates(catalog, region, product.capabilities.kind)]
+    if properties.bathymetry_mode != "NONE":
+        bathymetry_product = catalog.product(properties.bathymetry_mode)
+        bathymetry_layer = LayerRequest(
+            DatasetKind.BATHYMETRY,
+            bathymetry_product.capabilities.native_resolution_m,
+        )
         layers.append(bathymetry_layer)
         selections.append(
             ProductSelection(
@@ -258,15 +359,20 @@ def _acquisition_plan_from_properties(properties: Any, region: RegionOfInterest)
                 True,
             )
         )
-        candidate_sets.append(discover_candidates(catalog, region.bounds, DatasetKind.BATHYMETRY))
+        candidate_sets.append(discover_candidates(catalog, region, DatasetKind.BATHYMETRY))
     if properties.imagery_product != "NONE":
-        is_global = properties.imagery_product == WORLDCOVER_PRODUCT_ID
         imagery_product = catalog.product(properties.imagery_product)
+        temporal_policy = imagery_temporal_policy(
+            imagery_product,
+            properties.imagery_start_date,
+            properties.imagery_end_date,
+            properties.imagery_max_cloud,
+        )
         imagery_layer = LayerRequest(
             DatasetKind.IMAGERY,
             properties.selected_imagery_gsd
             or imagery_product.capabilities.native_resolution_m,
-            "2021" if is_global else None,
+            temporal_policy,
         )
         layers.append(imagery_layer)
         selections.append(
@@ -276,11 +382,11 @@ def _acquisition_plan_from_properties(properties: Any, region: RegionOfInterest)
                 DatasetKind.IMAGERY,
                 SelectionMode.MANUAL,
                 True,
-                "2021" if is_global else None,
+                temporal_policy,
             )
         )
-        candidate_sets.append(discover_candidates(catalog, region.bounds, DatasetKind.IMAGERY))
-    request = AcquisitionRequest(region.bounds, tuple(layers))
+        candidate_sets.append(discover_candidates(catalog, region, DatasetKind.IMAGERY))
+    request = AcquisitionRequest(region.bounds, tuple(layers), region=region)
     return create_acquisition_plan(
         request,
         SelectionBundle(tuple(selections)),
@@ -299,7 +405,7 @@ def start_availability(context: bpy.types.Context) -> None:
     _start_worker(
         context,
         properties,
-        "cnig_availability",
+        "provider_availability",
         "Starting product availability check",
     )
 
@@ -337,14 +443,15 @@ def retry_last_job(context: bpy.types.Context) -> None:
         raise UserInputError("The previous job is no longer available in the cache") from exc
     mode = properties.last_job_mode
     if mode not in {
-        "cnig_discovery",
-        "cnig_availability",
+        "provider_discovery",
+        "provider_availability",
         "acquisition",
+        "imagery_discovery",
         "local_discovery",
         "local_delivery",
     }:
         raise UserInputError("The previous job mode cannot be retried")
-    if mode == "acquisition":
+    if mode in {"acquisition", "imagery_discovery"}:
         previous_acquisition = read_acquisition_job(resolved_previous)
         if not bpy.app.online_access:
             raise UserInputError("Blender online access is disabled in Preferences")
@@ -381,8 +488,8 @@ def retry_last_job(context: bpy.types.Context) -> None:
 
 def _job_requires_network(job: DiscoveryJob, mode: str) -> bool:
     return (
-        mode == "cnig_availability"
-        or mode == "cnig_discovery"
+        mode == "provider_availability"
+        or mode == "provider_discovery"
         or not job.local_elevation_paths
         or (job.use_imagery and job.local_imagery_path is None)
     )
@@ -411,6 +518,17 @@ def _launch_worker(
         str(job_path),
     ]
     command.append(mode)
+    sessions = {}
+    if mode == "acquisition":
+        job = read_acquisition_job(job_path)
+        sessions = worker_session_data(
+            [selection.provider_id for selection in job.plan.selections.selections]
+        )
+    session_input = json.dumps(sessions, ensure_ascii=False).encode("utf-8") if sessions else b""
+    if len(session_input) > 4096:
+        raise UserInputError("Provider account input is too large")
+    if session_input:
+        command.append("--sessions-stdin")
     creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     log_path = job_directory / "worker.log"
     try:
@@ -418,11 +536,22 @@ def _launch_worker(
             process = subprocess.Popen(
                 command,
                 cwd=worker_entry.parents[2],
-                stdin=subprocess.DEVNULL,
+                stdin=subprocess.PIPE if session_input else subprocess.DEVNULL,
                 stdout=log_stream,
                 stderr=subprocess.STDOUT,
                 creationflags=creation_flags,
             )
+            if session_input:
+                try:
+                    assert process.stdin is not None
+                    process.stdin.write(session_input)
+                    process.stdin.close()
+                except (OSError, AssertionError):
+                    process.terminate()
+                    process.wait(timeout=10)
+                    raise UserInputError(
+                        "Cannot send the private provider session to the worker"
+                    ) from None
     except OSError as exc:
         raise UserInputError(f"Cannot start the Blender background worker: {exc}") from exc
 
@@ -432,6 +561,7 @@ def _launch_worker(
         context.scene.name,
         mode,
         started_monotonic=time.monotonic(),
+        request_key=_request_key(properties),
     )
     properties.job_active = True
     properties.active_job_mode = mode
@@ -439,9 +569,13 @@ def _launch_worker(
     properties.job_progress = 0.0
     properties.job_message = message
     properties.job_event_history = json.dumps([{"message": message, "progress": 0.0}])
+    properties.delivery_metrics_summary = ""
     properties.last_job_path = str(job_path)
     properties.last_job_mode = mode
-    if mode in {"cnig_discovery", "local_discovery"}:
+    if mode in {
+        "provider_discovery", "local_discovery", "imagery_discovery",
+        "acquisition", "local_delivery",
+    }:
         properties.discovery_summary = ""
     if not bpy.app.timers.is_registered(_poll_active_job):
         bpy.app.timers.register(_poll_active_job, first_interval=_POLL_INTERVAL_SECONDS)
@@ -462,6 +596,8 @@ def shutdown() -> None:
     """Stop monitoring and terminate only the worker owned by this extension."""
 
     global _active_job
+    if bpy.app.timers.is_registered(_automatic_source_check):
+        bpy.app.timers.unregister(_automatic_source_check)
     if bpy.app.timers.is_registered(_recover_interrupted_jobs_on_timer):
         bpy.app.timers.unregister(_recover_interrupted_jobs_on_timer)
     if bpy.app.timers.is_registered(_poll_active_job):
@@ -503,16 +639,40 @@ def _poll_active_job() -> float | None:
         _active_job = None
         return None
 
+    if active.request_key and active.request_key != _request_key(properties):
+        if not active.stale:
+            request_cancellation(active.directory)
+            active.stale = True
+        if active.process.poll() is None:
+            return _POLL_INTERVAL_SECONDS
+        properties.job_active = False
+        properties.active_job_mode = ""
+        properties.job_state = ""
+        properties.job_message = "Previous result ignored because the area or source changed"
+        properties.job_event_history = "[]"
+        properties.last_job_path = ""
+        _active_job = None
+        if bpy.context.scene.name == active.scene_name:
+            schedule_source_check(bpy.context)
+        _redraw_extension_ui()
+        return None
+
     changed = _apply_new_events(active, properties)
+    result_error = ""
     result_path = active.directory / "result.json"
     if result_path.is_file() and not active.result_applied:
         try:
             result = json.loads(result_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return _POLL_INTERVAL_SECONDS
-        _apply_result(active, properties, result)
-        active.result_applied = True
-        changed = True
+            if not isinstance(result, dict):
+                raise ValueError("Result must be a JSON object")
+            if result.get("state") not in _TERMINAL_STATES:
+                raise ValueError("Result has no valid terminal state")
+            _apply_result(active, properties, result)
+        except (BlenderTerrainError, OSError, ValueError, TypeError, KeyError) as exc:
+            result_error = f"Cannot read background result: {exc}"
+        else:
+            active.result_applied = True
+            changed = True
 
     if changed:
         _redraw_extension_ui()
@@ -526,7 +686,11 @@ def _poll_active_job() -> float | None:
         properties.active_job_mode = ""
         properties.job_state = JobState.INVALID_DATA.value
         properties.job_progress = 1.0
-        properties.job_message = f"Background worker stopped without a result (exit {return_code})"
+        properties.job_message = (
+            f"{result_error} (worker exit {return_code})" if result_error
+            else f"Background worker stopped without a result (exit {return_code})"
+        )
+        _redraw_extension_ui()
         _active_job = None
         return None
     return _POLL_INTERVAL_SECONDS
@@ -591,7 +755,7 @@ def _apply_result(active: _ActiveJob, properties: Any, result: dict[str, Any]) -
     properties.job_state = state
     properties.job_progress = 1.0
     if state in {JobState.COMPLETE.value, JobState.COMPLETE_WITH_WARNINGS.value}:
-        if active.mode == "cnig_availability":
+        if active.mode == "provider_availability":
             availability = result.get("availability", [])
             if not isinstance(availability, list):
                 availability = []
@@ -609,6 +773,31 @@ def _apply_result(active: _ActiveJob, properties: Any, result: dict[str, Any]) -
                 str(warnings[0]) if warnings else "Product availability check completed"
             )
             return
+        if active.mode == "imagery_discovery":
+            discovery = result.get("imagery_discovery", {})
+            if not isinstance(discovery, dict):
+                discovery = {}
+            count = int(discovery.get("scene_count", 0) or 0)
+            earliest = str(discovery.get("earliest_acquisition", ""))[:10]
+            latest = str(discovery.get("latest_acquisition", ""))[:10]
+            minimum_cloud = float(discovery.get("minimum_cloud_percent", 0.0) or 0.0)
+            maximum_cloud = float(discovery.get("maximum_cloud_percent", 0.0) or 0.0)
+            imagery_name = load_bundled_catalog().product(
+                str(discovery.get("product_id", properties.imagery_product))
+            ).name
+            properties.discovered_file_count = count
+            properties.discovery_summary = (
+                f"{properties.product} elevation; {imagery_name}: {count} scene(s), "
+                f"{earliest} to {latest}, cloud {minimum_cloud:g}-{maximum_cloud:g}%"
+            )
+            if properties.bathymetry_mode != "NONE":
+                bathymetry_name = load_bundled_catalog().product(
+                    properties.bathymetry_mode
+                ).name
+                properties.discovery_summary += f"; {bathymetry_name} bathymetry"
+            properties.discovery_ready = True
+            properties.job_message = f"{imagery_name} coverage confirmed for the ROI"
+            return
         if active.mode in {"acquisition", "local_delivery"}:
             elevation_count = len(result.get("elevation_paths", []))
             imagery_count = len(result.get("imagery_paths", []))
@@ -620,7 +809,6 @@ def _apply_result(active: _ActiveJob, properties: Any, result: dict[str, Any]) -
             ) / (1024 * 1024)
             properties.imagery_available = imagery_count > 0
             properties.delivery_ready = True
-            properties.show_creation_section = True
             properties.delivery_result_path = str(active.directory / "result.json")
             properties.delivery_summary = (
                 f"Prepared {elevation_count} elevation, {bathymetry_count} bathymetry, "
@@ -656,18 +844,21 @@ def _apply_result(active: _ActiveJob, properties: Any, result: dict[str, Any]) -
             else ", size unavailable"
         )
         parts = [f"{count} elevation source file(s){size_text}"]
-        if properties.bathymetry_mode == "GEBCO":
-            parts.append("GEBCO bathymetry")
+        if properties.bathymetry_mode != "NONE":
+            parts.append(
+                f"{load_bundled_catalog().product(properties.bathymetry_mode).name} "
+                "bathymetry"
+            )
         if properties.imagery_product != "NONE":
             parts.append(f"{properties.imagery_product} imagery")
         properties.discovery_summary = "; ".join(parts)
         properties.discovery_ready = True
         properties.job_message = "Source discovery completed"
     else:
-        if active.mode in {"cnig_discovery", "local_discovery"}:
+        if active.mode in {"provider_discovery", "local_discovery", "imagery_discovery"}:
             properties.discovery_summary = ""
             properties.discovery_ready = False
-        elif active.mode == "cnig_availability":
+        elif active.mode == "provider_availability":
             properties.product_availability_json = "[]"
             properties.product_availability_summary = ""
         else:
@@ -703,7 +894,7 @@ def _job_from_properties(task_id: str, import_id: str, properties: Any) -> Disco
         )
         local_imagery = (
             inspect_local_imagery(Path(bpy.path.abspath(properties.local_imagery_path)))
-            if properties.elevation_source == "LOCAL" and properties.use_local_imagery
+            if properties.elevation_source == "LOCAL" and properties.local_imagery_path.strip()
             else None
         )
         elevation_limit, imagery_limit = RESOURCE_PROFILES[properties.resource_profile]
@@ -711,22 +902,10 @@ def _job_from_properties(task_id: str, import_id: str, properties: Any) -> Disco
             task_id=task_id,
             import_id=import_id,
             bounds=region.bounds,
-            product=DatasetProduct(properties.product),
-            elevation_resolution_metres=(
-                None
-                if properties.elevation_resolution == "AUTO"
-                else float(properties.elevation_resolution)
-            ),
-            use_imagery=(
-                properties.imagery_product != "NONE"
-                if properties.elevation_source == "CNIG"
-                else local_imagery is not None
-            ),
-            imagery_gsd_metres=(
-                None
-                if properties.elevation_source == "LOCAL" or properties.imagery_gsd == "AUTO"
-                else float(properties.imagery_gsd)
-            ),
+            product=properties.product,
+            elevation_resolution_metres=requested_elevation_resolution(properties),
+            use_imagery=requested_imagery_options(properties)[0],
+            imagery_gsd_metres=requested_imagery_options(properties)[1],
             manual_tile_rows=(
                 properties.manual_tile_rows if properties.tiling_mode == "MANUAL" else None
             ),

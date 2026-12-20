@@ -10,6 +10,7 @@ from typing import Literal
 
 import numpy as np
 from numpy.typing import NDArray
+from pyproj import Transformer
 
 from ..errors import RasterFormatError
 from ..io.bigtiff_tiles import open_float_tile_reader
@@ -17,7 +18,7 @@ from ..io.bil32 import Bil32WindowReader
 from ..io.elevation_mosaic import ElevationReader
 from ..io.elevation_window import ElevationWindowReader
 from ..models import ProjectedBounds
-from .crs import CRSInfo
+from .crs import CRSInfo, crs_from_epsg
 from .grid import GridTile
 from .planning import ImportPlan
 from .projection import project_arrays_to_wgs84, project_wgs84
@@ -113,33 +114,36 @@ def process_elevation_tiles(
         for path in source_paths
     )
     outputs: list[ProcessedElevationTile] = []
+    readers_by_crs: dict[int, list[ElevationReader]] = {}
+    for reader in readers:
+        epsg = reader.georeference.epsg
+        readers_by_crs.setdefault(epsg, []).append(reader)
+    groups = {epsg: tuple(group) for epsg, group in readers_by_crs.items()}
+    if not groups:
+        raise RasterFormatError("No elevation sources were provided")
     total_tiles = plan.terrain_tile_count
     if progress_callback is not None:
         progress_callback(0, total_tiles)
     for zone_index, grid in enumerate(plan.grids):
-        zone_readers = tuple(
-            reader for reader in readers if reader.georeference.epsg == grid.bounds.epsg
-        )
-        geographic_readers = tuple(
-            reader for reader in readers if reader.georeference.epsg == 4326
-        )
-        if not zone_readers and not geographic_readers:
-            raise RasterFormatError(f"No elevation source is available for EPSG:{grid.bounds.epsg}")
+        # Retain native-grid precedence while filling gaps from other source
+        # systems. Adjacent official tiles can have different horizontal CRSs.
+        source_order = sorted(groups, key=lambda epsg: epsg != grid.bounds.epsg)
         for tile in plan.tiles_for_grid(zone_index):
-            processed = (
-                _resample_tile(
-                    zone_index, tile, zone_readers, maximum_source_window_pixels, sampling
+            processed = None
+            for source_epsg in source_order:
+                sampled = (
+                    _resample_tile(
+                        zone_index, tile, groups[source_epsg],
+                        maximum_source_window_pixels, sampling,
+                    )
+                    if source_epsg == grid.bounds.epsg
+                    else _resample_reprojected_tile(
+                        zone_index, tile, groups[source_epsg], plan.work_areas[zone_index].crs,
+                        maximum_source_window_pixels, sampling,
+                    )
                 )
-                if zone_readers
-                else _resample_geographic_tile(
-                    zone_index,
-                    tile,
-                    geographic_readers,
-                    plan.work_areas[zone_index].crs,
-                    maximum_source_window_pixels,
-                    sampling,
-                )
-            )
+                processed = sampled if processed is None else _merge_crs_tiles(processed, sampled)
+            assert processed is not None
             if region is not None:
                 crs = plan.work_areas[zone_index].crs
                 _mask_outside_region(processed.data, tile, processed.nodata, region, crs)
@@ -147,6 +151,25 @@ def process_elevation_tiles(
             if progress_callback is not None:
                 progress_callback(len(outputs), total_tiles)
     return tuple(outputs)
+
+
+def _merge_crs_tiles(
+    first: ProcessedElevationTile, following: ProcessedElevationTile,
+) -> ProcessedElevationTile:
+    valid_first = np.isfinite(first.data) & (first.data != first.nodata)
+    valid_next = np.isfinite(following.data) & (following.data != following.nodata)
+    overlap = valid_first & valid_next
+    differences = np.abs(first.data[overlap] - following.data[overlap])
+    fill = valid_next & ~valid_first
+    first.data[fill] = following.data[fill]
+    return ProcessedElevationTile(
+        first.zone_index, first.tile, first.data, first.nodata,
+        first.overlap_valid_pixels + following.overlap_valid_pixels + int(overlap.sum()),
+        first.conflicting_valid_pixels + following.conflicting_valid_pixels
+        + int(np.count_nonzero(differences)),
+        max(first.maximum_overlap_difference, following.maximum_overlap_difference,
+            float(differences.max()) if differences.size else 0),
+    )
 
 
 def _resample_tile(
@@ -202,7 +225,7 @@ def _resample_tile(
     )
 
 
-def _resample_geographic_tile(
+def _resample_reprojected_tile(
     zone_index: int,
     tile: GridTile,
     readers: tuple[ElevationReader, ...],
@@ -210,14 +233,17 @@ def _resample_geographic_tile(
     maximum_source_window_pixels: int,
     sampling: Literal["bilinear", "nearest"],
 ) -> ProcessedElevationTile:
-    """Window and reproject geographic elevation into one projected terrain tile."""
+    """Window and reproject a common source CRS into one projected terrain tile."""
 
     source_resolution = min(reader.georeference.pixel_width for reader in readers)
     if source_resolution <= 0.0:
         raise RasterFormatError("Elevation source pixel width must be positive")
     target_resolution = (tile.bounds.east - tile.bounds.west) / tile.columns
-    # Use the conservative north-south degree length to keep source windows bounded.
-    source_resolution_metres = source_resolution * 110_000.0
+    source_epsg = readers[0].georeference.epsg
+    if source_epsg != 4326:
+        crs_from_epsg(source_epsg)
+    transformer = Transformer.from_crs(crs.epsg, source_epsg, always_xy=True)
+    source_resolution_metres = source_resolution * (110_000.0 if source_epsg == 4326 else 1.0)
     maximum_block_cells = min(
         512,
         max(
@@ -246,13 +272,13 @@ def _resample_geographic_tile(
             east = west + block_columns * target_resolution
             target_x = np.linspace(west, east, block_columns + 1, dtype=np.float64)
             eastings, northings = np.meshgrid(target_x, target_y)
-            longitude, latitude = project_arrays_to_wgs84(eastings, northings, crs)
+            longitude, latitude = transformer.transform(eastings, northings, errcheck=True)
             requested = ProjectedBounds(
                 float(longitude.min()),
                 float(latitude.min()),
                 float(longitude.max()),
                 float(latitude.max()),
-                4326,
+                source_epsg,
             )
             sampled = _sample_sources(
                 readers, requested, longitude, latitude, sampling
@@ -445,29 +471,6 @@ def _bilinear_resample(
     )
     return _bilinear_sample(
         source, source_west, source_north, source_resolution, target_x, target_y, nodata
-    )
-
-
-def _sample_grid(
-    source: NDArray[np.float32],
-    source_west: float,
-    source_north: float,
-    source_resolution: float,
-    target_bounds: ProjectedBounds,
-    target_rows: int,
-    target_columns: int,
-    nodata: float,
-    sampling: Literal["bilinear", "nearest"],
-) -> NDArray[np.float32]:
-    target_x = np.linspace(
-        target_bounds.west, target_bounds.east, target_columns, dtype=np.float64
-    )
-    target_y = np.linspace(
-        target_bounds.north, target_bounds.south, target_rows, dtype=np.float64
-    )
-    x, y = np.meshgrid(target_x, target_y)
-    return _sample_coordinates(
-        source, source_west, source_north, source_resolution, x, y, nodata, sampling
     )
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tomllib
 from collections.abc import Collection, Iterable, Mapping
+from functools import lru_cache
 from importlib.resources import files
 from typing import Any
 
@@ -18,12 +19,18 @@ from .models import (
     ProductCapabilities,
     ProductRecord,
     SemanticConfidence,
+    WCSContract,
     WMSContract,
 )
 
 
+@lru_cache(maxsize=1)
 def load_bundled_catalog() -> Catalog:
-    """Load every catalog document shipped with the Python package."""
+    """Load immutable bundled definitions once per module lifetime.
+
+    UI enum getters call this repeatedly during redraw. Live coverage and job
+    selections are stored separately and must not be cached here.
+    """
 
     directory = files(f"{__package__}.data")
     documents = (
@@ -70,12 +77,13 @@ def _product(value: object, source: str) -> ProductRecord:
             "license",
         },
         f"product in {source}",
-        {"wms"},
+        {"wcs", "wms"},
     )
     capabilities = _table(record["capabilities"], f"capabilities in {source}")
     coverage = _table(record["coverage"], f"coverage in {source}")
     license_policy = _table(record["license"], f"license in {source}")
     wms = _optional_table(record, "wms", source)
+    wcs = _optional_table(record, "wcs", source)
     _exact_keys(
         capabilities,
         {
@@ -106,7 +114,24 @@ def _product(value: object, source: str) -> ProductRecord:
             f"wms in {source}",
             {"sample_dtype", "nodata"},
         )
-    _exact_keys(coverage, {"bounds", "requires_discovery", "limitations"}, f"coverage in {source}")
+    if wcs is not None:
+        _exact_keys(
+            wcs,
+            {
+                "version",
+                "coverage_id",
+                "format",
+                "crs_epsg",
+                "maximum_dimension",
+                "sample_dtype",
+            },
+            f"wcs in {source}",
+            {"nodata", "output_crs_epsg", "subsetting_crs_epsg"},
+        )
+    _exact_keys(
+        coverage, {"bounds", "requires_discovery", "limitations"}, f"coverage in {source}",
+        {"search_territories", "envelope_verified"},
+    )
     _exact_keys(
         license_policy,
         {
@@ -148,6 +173,13 @@ def _product(value: object, source: str) -> ProductRecord:
             bounds=tuple(_bounds(item, source) for item in _array(coverage, "bounds")),
             requires_discovery=_boolean(coverage, "requires_discovery"),
             limitations=_strings(coverage, "limitations"),
+            search_territories=(
+                _strings(coverage, "search_territories") if "search_territories" in coverage else ()
+            ),
+            envelope_verified=(
+                _boolean(coverage, "envelope_verified")
+                if "envelope_verified" in coverage else False
+            ),
         ),
         license=LicensePolicy(
             identifier=_string(license_policy, "identifier"),
@@ -170,6 +202,21 @@ def _product(value: object, source: str) -> ProductRecord:
                 maximum_dimension=_integer(wms, "maximum_dimension"),
                 sample_dtype=_optional_string(wms, "sample_dtype"),
                 nodata=_optional_number(wms, "nodata"),
+            )
+        ),
+        wcs=(
+            None
+            if wcs is None
+            else WCSContract(
+                version=_string(wcs, "version"),
+                coverage_id=_string(wcs, "coverage_id"),
+                format=_string(wcs, "format"),
+                crs_epsg=_integer(wcs, "crs_epsg"),
+                maximum_dimension=_integer(wcs, "maximum_dimension"),
+                sample_dtype=_string(wcs, "sample_dtype"),
+                nodata=_optional_number(wcs, "nodata"),
+                subsetting_crs_epsg=_optional_integer(wcs, "subsetting_crs_epsg"),
+                output_crs_epsg=_optional_integer(wcs, "output_crs_epsg"),
             )
         ),
     )
@@ -275,6 +322,15 @@ def _optional_number(table: Mapping[str, Any], key: str) -> float | None:
     if not isinstance(value, int | float) or isinstance(value, bool):
         raise ValueError(f"Catalog field {key} must be a number")
     return float(value)
+
+
+def _optional_integer(table: Mapping[str, Any], key: str) -> int | None:
+    value = table.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise ValueError(f"{key} must be an integer")
+    return value
 
 
 def _array(table: Mapping[str, Any], key: str) -> list[object]:

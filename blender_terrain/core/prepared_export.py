@@ -8,11 +8,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+from PIL import Image
 
 from ..errors import RasterFormatError
 from ..io.atomic import finalize_part
 from ..io.geotiff import write_geotiff
-from ..io.png_validation import read_rgb_png
 from ..models import ProjectedBounds
 
 
@@ -46,9 +46,11 @@ def export_prepared_rasters(
             kind, source, bounds, nodata, pixel_is_point = task
             output = output_directory / f"{index + 1:03d}_{kind}_{source.stem}.tif"
             _report(progress_callback, index / (len(tasks) + 1), f"Writing {output.name}")
-            data = read_rgb_png(source) if source.suffix.lower() == ".png" else np.load(
-                source, mmap_mode="r", allow_pickle=False
-            )
+            if source.suffix.lower() == ".npy":
+                data = np.load(source, mmap_mode="r", allow_pickle=False)
+            else:
+                with Image.open(source) as image:
+                    data = np.asarray(image.convert("RGB"), dtype=np.uint8)
 
             def file_progress(
                 fraction: float,

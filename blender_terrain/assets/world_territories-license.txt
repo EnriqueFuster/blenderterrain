@@ -1,0 +1,9 @@
+Natural Earth Admin 0 Countries, 1:10 million, version 5.1.2.
+Public domain. https://www.naturalearthdata.com/about/terms-of-use/
+Source: https://github.com/nvkelso/natural-earth-vector/tree/v5.1.2
+Source SHA-256: 239eec57ac17f100a11e2536cffc56752c318b50ae765b0918ff7aab4ce8f255
+Natural Earth uses de facto boundaries by default. This generalized map is an
+administrative hint, not a legal position or evidence of any product's coverage.
+Preparation: scripts/prepare_world_territories.py (Shapely 2.2.0, offline tool only).
+No simplification. All polygon components and holes retained; Egypt's invalid
+source geometry repaired with make_valid. See embedded metadata for details.

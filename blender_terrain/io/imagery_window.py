@@ -6,6 +6,7 @@ import json
 import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from uuid import uuid4
 
 import numpy as np
 from numpy.typing import NDArray
@@ -102,8 +103,9 @@ def write_imagery_window(
     metadata_path = path.with_suffix(path.suffix + ".json")
     if path.exists() or metadata_path.exists():
         raise RasterFormatError("Refusing to overwrite an imagery window artifact")
-    array_part = path.with_name(path.name + ".part")
-    metadata_part = metadata_path.with_name(metadata_path.name + ".part")
+    array_part = path.with_name(f"{path.name}.{uuid4().hex}.part")
+    metadata_part = metadata_path.with_name(f"{metadata_path.name}.{uuid4().hex}.part")
+    published_array = False
     try:
         with array_part.open("xb") as stream:
             np.save(stream, data, allow_pickle=False)
@@ -119,11 +121,13 @@ def write_imagery_window(
             stream.flush()
             os.fsync(stream.fileno())
         finalize_part(array_part, path)
+        published_array = True
         finalize_part(metadata_part, metadata_path)
     except BaseException:
         array_part.unlink(missing_ok=True)
         metadata_part.unlink(missing_ok=True)
-        path.unlink(missing_ok=True)
+        if published_array:
+            path.unlink(missing_ok=True)
         raise
 
 

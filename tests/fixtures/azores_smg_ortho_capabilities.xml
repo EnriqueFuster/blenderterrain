@@ -1,0 +1,175 @@
+<?xml version="1.0" encoding="utf-8"?>
+<WMS_Capabilities xmlns="http://www.opengis.net/wms" version="1.3.0" xmlns:sld="http://www.opengis.net/sld" xmlns:qgs="http://www.qgis.org/wms" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.opengis.net/wms http://schemas.opengis.net/wms/1.3.0/capabilities_1_3_0.xsd http://www.opengis.net/sld http://schemas.opengis.net/sld/1.1.0/sld_capabilities.xsd http://www.qgis.org/wms https://ambiente.azores.gov.pt/qgisserver/smg/orto2024?SERVICE=WMS&amp;REQUEST=GetSchemaExtension">
+ <Service>
+  <Name>WMS</Name>
+  <Title>Ortofotomapas da ilha de São Miguel (2024) e área envolvente à Lagoa do Fogo (2021)</Title>
+  <Abstract><![CDATA[Ortofotomapas da ilha de São Miguel (2024) e área envolvente à Lagoa do Fogo (2021).]]></Abstract>
+  <KeywordList>
+   <Keyword vocabulary="ISO">infoMapAccessService</Keyword>
+  </KeywordList>
+  <OnlineResource xlink:href="https://ambiente.azores.gov.pt/qgisserver/smg/orto2024" xlink:type="simple" xmlns:xlink="http://www.w3.org/1999/xlink"/>
+  <ContactInformation>
+   <ContactPersonPrimary>
+    <ContactPerson>unknown</ContactPerson>
+    <ContactOrganization>Secretaria Regional do Ambiente e Ação Climática / Governo dos Açores</ContactOrganization>
+   </ContactPersonPrimary>
+  </ContactInformation>
+  <Fees>conditions unknown</Fees>
+  <AccessConstraints>None</AccessConstraints>
+ </Service>
+ <Capability>
+  <Request>
+   <GetCapabilities>
+    <Format>text/xml</Format>
+    <DCPType>
+     <HTTP>
+      <Get>
+       <OnlineResource xlink:href="https://ambiente.azores.gov.pt/qgisserver/smg/orto2024?" xlink:type="simple" xmlns:xlink="http://www.w3.org/1999/xlink"/>
+      </Get>
+     </HTTP>
+    </DCPType>
+   </GetCapabilities>
+   <GetMap>
+    <Format>image/jpeg</Format>
+    <Format>image/png</Format>
+    <Format>image/png; mode=16bit</Format>
+    <Format>image/png; mode=8bit</Format>
+    <Format>image/png; mode=1bit</Format>
+    <Format>application/dxf</Format>
+    <Format>application/pdf</Format>
+    <DCPType>
+     <HTTP>
+      <Get>
+       <OnlineResource xlink:href="https://ambiente.azores.gov.pt/qgisserver/smg/orto2024?" xlink:type="simple" xmlns:xlink="http://www.w3.org/1999/xlink"/>
+      </Get>
+     </HTTP>
+    </DCPType>
+   </GetMap>
+   <GetFeatureInfo>
+    <Format>text/plain</Format>
+    <Format>text/html</Format>
+    <Format>text/xml</Format>
+    <Format>application/vnd.ogc.gml</Format>
+    <Format>application/vnd.ogc.gml/3.1.1</Format>
+    <Format>application/json</Format>
+    <Format>application/geo+json</Format>
+    <DCPType>
+     <HTTP>
+      <Get>
+       <OnlineResource xlink:href="https://ambiente.azores.gov.pt/qgisserver/smg/orto2024?" xlink:type="simple" xmlns:xlink="http://www.w3.org/1999/xlink"/>
+      </Get>
+     </HTTP>
+    </DCPType>
+   </GetFeatureInfo>
+   <sld:GetLegendGraphic>
+    <Format>image/jpeg</Format>
+    <Format>image/png</Format>
+    <Format>application/json</Format>
+    <DCPType>
+     <HTTP>
+      <Get>
+       <OnlineResource xlink:href="https://ambiente.azores.gov.pt/qgisserver/smg/orto2024?" xlink:type="simple" xmlns:xlink="http://www.w3.org/1999/xlink"/>
+      </Get>
+     </HTTP>
+    </DCPType>
+   </sld:GetLegendGraphic>
+   <sld:DescribeLayer>
+    <Format>text/xml</Format>
+    <DCPType>
+     <HTTP>
+      <Get>
+       <OnlineResource xlink:href="https://ambiente.azores.gov.pt/qgisserver/smg/orto2024?" xlink:type="simple" xmlns:xlink="http://www.w3.org/1999/xlink"/>
+      </Get>
+     </HTTP>
+    </DCPType>
+   </sld:DescribeLayer>
+   <qgs:GetStyles>
+    <Format>text/xml</Format>
+    <DCPType>
+     <HTTP>
+      <Get>
+       <OnlineResource xlink:href="https://ambiente.azores.gov.pt/qgisserver/smg/orto2024?" xlink:type="simple" xmlns:xlink="http://www.w3.org/1999/xlink"/>
+      </Get>
+     </HTTP>
+    </DCPType>
+   </qgs:GetStyles>
+  </Request>
+  <Exception>
+   <Format>XML</Format>
+  </Exception>
+  <sld:UserDefinedSymbolization SupportSLD="1" RemoteWCS="0" InlineFeature="0" UserLayer="0" RemoteWFS="0" UserStyle="1"/>
+  <Layer queryable="1">
+   <Name>ortofotomapa_2024_smg</Name>
+   <Title>Ortofotomapas da ilha de São Miguel (2024) e área envolvente à Lagoa do Fogo (2021)</Title>
+   <Abstract><![CDATA[Ortofotomapas da ilha de São Miguel (2024) e área envolvente à Lagoa do Fogo (2021).]]></Abstract>
+   <KeywordList>
+    <Keyword vocabulary="ISO">infoMapAccessService</Keyword>
+   </KeywordList>
+   <CRS>CRS:84</CRS>
+   <CRS>EPSG:5015</CRS>
+   <CRS>EPSG:5013</CRS>
+   <CRS>EPSG:4326</CRS>
+   <EX_GeographicBoundingBox>
+    <westBoundLongitude>-25.862996</westBoundLongitude>
+    <eastBoundLongitude>-25.127039</eastBoundLongitude>
+    <southBoundLatitude>37.697389</southBoundLatitude>
+    <northBoundLatitude>37.914865</northBoundLatitude>
+   </EX_GeographicBoundingBox>
+   <BoundingBox minx="37.697389" maxy="-25.127039" CRS="EPSG:4326" miny="-25.862996" maxx="37.914865"/>
+   <BoundingBox minx="37.697389" maxy="-25.127039" CRS="EPSG:5013" miny="-25.862996" maxx="37.914865"/>
+   <BoundingBox minx="600223.9" maxy="4196982" CRS="EPSG:5015" miny="4173882" maxx="664659"/>
+   <Layer queryable="1">
+    <Name>ortofotomapa_2021_fogo</Name>
+    <Title>Ortofotomapa da área envolvente à Lagoa do Fogo (2021)</Title>
+    <Abstract>Cartografia topográfica de imagem com 10 cm da área envolvente à Lagoa do Fogo, da ilha de São Miguel, relativa ao ano de 2021. Este mosaico é composto por 14 ortofotomapas com 4 bandas (RGB-IV) (folhas: 33-1-2-4, 33-1-2-5, 33-1-3-2, 33-1-3-3, 33-1-3-4, 33-1-3-5, 33-1-4-2, 33-1-4-3, 33-1-4-4, 33-1-4-5, 33-1-5-2, 33-1-5-3, 33-1-5-4, 33-1-2-3).</Abstract>
+    <CRS>CRS:84</CRS>
+    <CRS>EPSG:5015</CRS>
+    <CRS>EPSG:5013</CRS>
+    <CRS>EPSG:4326</CRS>
+    <EX_GeographicBoundingBox>
+     <westBoundLongitude>-25.483522</westBoundLongitude>
+     <eastBoundLongitude>-25.410129</eastBoundLongitude>
+     <southBoundLatitude>37.747599</southBoundLatitude>
+     <northBoundLatitude>37.784598</northBoundLatitude>
+    </EX_GeographicBoundingBox>
+    <BoundingBox minx="37.747599" maxy="-25.410129" CRS="EPSG:4326" miny="-25.483522" maxx="37.784598"/>
+    <BoundingBox minx="37.747599" maxy="-25.410129" CRS="EPSG:5013" miny="-25.483522" maxx="37.784598"/>
+    <BoundingBox minx="633600" maxy="4183000" CRS="EPSG:5015" miny="4179000" maxx="640000"/>
+    <Style>
+     <Name>padrão</Name>
+     <Title>padrão</Title>
+     <LegendURL>
+      <Format>image/png</Format>
+      <OnlineResource xlink:href="https://ambiente.azores.gov.pt/qgisserver/smg/orto2024?SERVICE=WMS&amp;VERSION=1.3.0&amp;REQUEST=GetLegendGraphic&amp;LAYER=ortofotomapa_2021_fogo&amp;FORMAT=image/png&amp;STYLE=padrão&amp;SLD_VERSION=1.1.0" xlink:type="simple" xmlns:xlink="http://www.w3.org/1999/xlink"/>
+     </LegendURL>
+    </Style>
+   </Layer>
+   <Layer queryable="1">
+    <Name>ortofotomapa_2024_smg</Name>
+    <Title>Ortofotomapa da ilha de São Miguel (2024)</Title>
+    <Abstract>Cartografia topográfica de imagem com 10 cm da ilha de São Miguel, relativa ao ano de 2024. Este mosaico é composto por 550 ortofotomapas com 4 bandas (RGB-IV).</Abstract>
+    <CRS>CRS:84</CRS>
+    <CRS>EPSG:5015</CRS>
+    <CRS>EPSG:5013</CRS>
+    <CRS>EPSG:4326</CRS>
+    <EX_GeographicBoundingBox>
+     <westBoundLongitude>-25.862996</westBoundLongitude>
+     <eastBoundLongitude>-25.127039</eastBoundLongitude>
+     <southBoundLatitude>37.697389</southBoundLatitude>
+     <northBoundLatitude>37.914865</northBoundLatitude>
+    </EX_GeographicBoundingBox>
+    <BoundingBox minx="37.697389" maxy="-25.127039" CRS="EPSG:4326" miny="-25.862996" maxx="37.914865"/>
+    <BoundingBox minx="37.697389" maxy="-25.127039" CRS="EPSG:5013" miny="-25.862996" maxx="37.914865"/>
+    <BoundingBox minx="600223.899" maxy="4196982" CRS="EPSG:5015" miny="4173882" maxx="664659"/>
+    <Style>
+     <Name>padrão</Name>
+     <Title>padrão</Title>
+     <LegendURL>
+      <Format>image/png</Format>
+      <OnlineResource xlink:href="https://ambiente.azores.gov.pt/qgisserver/smg/orto2024?SERVICE=WMS&amp;VERSION=1.3.0&amp;REQUEST=GetLegendGraphic&amp;LAYER=ortofotomapa_2024_smg&amp;FORMAT=image/png&amp;STYLE=padrão&amp;SLD_VERSION=1.1.0" xlink:type="simple" xmlns:xlink="http://www.w3.org/1999/xlink"/>
+     </LegendURL>
+    </Style>
+   </Layer>
+  </Layer>
+ </Capability>
+</WMS_Capabilities>

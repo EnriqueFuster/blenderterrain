@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import TypedDict
 
+from ..catalog.loader import load_bundled_catalog
+from ..catalog.models import ProductRecord
 from ..errors import PlanningLimitExceeded, RasterAlignmentError, UserInputError
 from ..models import ProjectedBounds
 from .crs import (
@@ -25,10 +28,11 @@ from .projection import project_work_area_bounds
 from .roi import BBoxWGS84
 
 ELEVATION_RESOLUTIONS = (0.5, 2.0, 5.0, 10.0, 20.0, 25.0, 50.0, 100.0, 200.0)
-IMAGERY_RESOLUTIONS = (0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0)
+IMAGERY_RESOLUTIONS = (0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0)
 MAX_ELEVATION_SAMPLES = 16_777_216
 PLANNING_WMS_TILE_DIMENSION = 4_096
 MAX_IMAGERY_PIXELS = 67_108_864
+MAX_OUTPUT_TILES = 16_384
 ELEVATION_WORKING_BYTES_PER_SAMPLE = 11
 IMAGERY_DECODED_BYTES_PER_PIXEL = 4
 RESOURCE_PROFILES = {
@@ -36,6 +40,54 @@ RESOURCE_PROFILES = {
     "BALANCED": (MAX_ELEVATION_SAMPLES, MAX_IMAGERY_PIXELS),
     "LARGE": (67_108_864, 268_435_456),
 }
+
+
+class CatalogGridOptions(TypedDict):
+    native_resolution_override: float | None
+    use_global_utm: bool
+    working_crs_epsg: int | None
+
+
+def catalog_grid_options(
+    product: ProductRecord,
+    local_native_resolution: float | None = None,
+    local_epsg: int | None = None,
+) -> CatalogGridOptions:
+    """Share catalog grid policy between preview and confirmed execution.
+
+    Local raster metadata takes precedence over catalog defaults. Provider work
+    areas remain supplied by the registry rather than coupling this core to it.
+    """
+    return {
+        "native_resolution_override": (
+            product.capabilities.native_resolution_m
+            if local_native_resolution is None else local_native_resolution
+        ),
+        "use_global_utm": product.jurisdiction == "global" and local_epsg is None,
+        "working_crs_epsg": (
+            local_epsg if local_epsg is not None
+            else (None if product.wms is None else product.wms.crs_epsg)
+        ),
+    }
+
+
+def resolve_imagery_options(
+    product_id: str, resolution: str, *, local: bool = False, use_local: bool = False
+) -> tuple[bool, float | None]:
+    """Resolve imagery presence before inspecting any product or spacing value.
+
+    Local imagery keeps its inspected grid; Auto is resolved by the planner,
+    whereas Native requests the selected catalog product's actual spacing.
+    """
+    if local:
+        return use_local, None
+    if product_id == "NONE":
+        return False, None
+    if resolution == "AUTO":
+        return True, None
+    if resolution == "NATIVE":
+        return True, load_bundled_catalog().product(product_id).capabilities.native_resolution_m
+    return True, float(resolution)
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +127,7 @@ class ImportPlan:
     maximum_imagery_pixels: int
     manual_tile_rows: int | None = None
     manual_tile_columns: int | None = None
+    maximum_elevation_samples: int = MAX_ELEVATION_SAMPLES
 
     @property
     def crosses_utm_zones(self) -> bool:
@@ -145,6 +198,17 @@ class ImportPlan:
         """Return actionable limitations discovered during offline planning."""
 
         warnings: list[str] = []
+        if self.elevation_sample_count > self.maximum_elevation_samples:
+            warnings.append(
+                f"Full-detail elevation: {self.elevation_sample_count:,} cells across "
+                f"{self.terrain_tile_count:,} objects; resolution is preserved"
+            )
+        if self.imagery is not None and self.imagery.pixel_count > self.maximum_imagery_pixels:
+            warnings.append(
+                f"Full-detail imagery: {self.imagery.gsd_metres:g} m/pixel, approximately "
+                f"{self.estimated_imagery_decoded_bytes / 1024**3:.2f} GiB decoded in total; "
+                "processed in separate texture tiles"
+            )
         if self.crosses_utm_zones:
             warnings.append("ROI crosses UTM zones and will create sibling terrain groups")
             if self.manual_tile_rows is not None:
@@ -230,6 +294,7 @@ def create_import_plan(
         maximum_imagery_pixels=maximum_imagery_pixels,
         manual_tile_rows=manual_tile_rows,
         manual_tile_columns=manual_tile_columns,
+        maximum_elevation_samples=maximum_elevation_samples,
     )
 
 
@@ -268,6 +333,8 @@ def _select_elevation_resolution(
     candidates = available if requested is None else (requested,)
     if requested is not None and requested not in available:
         raise UserInputError("Unsupported elevation resolution")
+    grids: tuple[GridSpec, ...] = ()
+    tile_count = 0
     for resolution in candidates:
         estimate = estimate_bbox(bounds, resolution)
         if projected_bounds_override is None:
@@ -285,19 +352,33 @@ def _select_elevation_resolution(
                 )
             except RasterAlignmentError:
                 continue
+        tile_count = (
+            len(grids) * manual_tile_rows * manual_tile_columns
+            if manual_tile_rows is not None and manual_tile_columns is not None
+            else sum(math.ceil(grid.rows / DEFAULT_MAX_TILE_CELLS)
+                     * math.ceil(grid.columns / DEFAULT_MAX_TILE_CELLS) for grid in grids)
+        )
         if (
-            sum(grid.sample_count for grid in grids) <= maximum_samples
+            (requested is not None or sum(grid.sample_count for grid in grids) <= maximum_samples)
+            and tile_count <= MAX_OUTPUT_TILES
             and _manual_layout_is_safe(grids, manual_tile_rows, manual_tile_columns)
         ):
             return resolution, estimate, grids
-    raise PlanningLimitExceeded(
-        "Elevation output or manual terrain layout exceeds safety limits even at the "
-        "coarsest supported resolution"
-        if requested is None
-        else (
-            "Elevation output or manual terrain layout exceeds safety limits; "
-            "use Auto, a coarser resolution, or more terrain tiles"
+    if not grids:
+        raise PlanningLimitExceeded("The output resolution does not align with the local raster.")
+    if tile_count > MAX_OUTPUT_TILES:
+        raise PlanningLimitExceeded(
+            f"This output needs more than {MAX_OUTPUT_TILES:,} terrain objects. "
+            "Process the area in separate jobs to preserve this resolution."
         )
+    if requested is None and sum(grid.sample_count for grid in grids) > maximum_samples:
+        raise PlanningLimitExceeded(
+            "Auto cannot fit this output within its sample budget. "
+            "Use Native for full-detail tiled output, or process a smaller area."
+        )
+    raise PlanningLimitExceeded(
+        "The chosen object grid creates oversized terrain objects. "
+        "Use Automatic Object Grid or increase its rows and columns."
     )
 
 
@@ -330,13 +411,23 @@ def _estimate_imagery(
 ) -> ImageryEstimate:
     if not math.isfinite(native_resolution) or native_resolution <= 0.0:
         raise UserInputError("Native imagery resolution must be positive")
+    # Blender RNA floats round to Float32 before crossing the worker boundary.
+    if requested_gsd is not None:
+        for supported in (native_resolution, *IMAGERY_RESOLUTIONS):
+            if math.isclose(requested_gsd, supported, rel_tol=1e-7, abs_tol=0.0):
+                requested_gsd = supported
+                break
     physical = estimate_bbox(bounds)
     candidates = (
         tuple(gsd for gsd in IMAGERY_RESOLUTIONS if gsd >= native_resolution)
         if requested_gsd is None
         else (requested_gsd,)
     )
-    if requested_gsd is not None and requested_gsd not in IMAGERY_RESOLUTIONS:
+    if (
+        requested_gsd is not None
+        and requested_gsd not in IMAGERY_RESOLUTIONS
+        and requested_gsd != native_resolution
+    ):
         raise UserInputError("Unsupported imagery resolution")
     if requested_gsd is not None and requested_gsd < native_resolution:
         raise UserInputError("Imagery resolution cannot be finer than the source data")
@@ -347,13 +438,29 @@ def _estimate_imagery(
             gsd_metres=gsd,
             pixel_width=pixel_width,
             pixel_height=pixel_height,
-            tile_columns=math.ceil(pixel_width / PLANNING_WMS_TILE_DIMENSION),
-            tile_rows=math.ceil(pixel_height / PLANNING_WMS_TILE_DIMENSION),
+            tile_columns=math.ceil(pixel_width / texture_tile_dimension(maximum_pixels)),
+            tile_rows=math.ceil(pixel_height / texture_tile_dimension(maximum_pixels)),
         )
-        if estimate.pixel_count <= maximum_pixels:
+        if (requested_gsd is not None or estimate.pixel_count <= maximum_pixels) and (
+            estimate.tile_count <= MAX_OUTPUT_TILES
+        ):
             return estimate
+    if estimate.tile_count > MAX_OUTPUT_TILES:
+        raise PlanningLimitExceeded(
+            f"This output needs more than {MAX_OUTPUT_TILES:,} texture tiles. "
+            "Process the area in separate jobs to preserve this resolution."
+        )
     raise PlanningLimitExceeded(
         "Imagery output exceeds the safe texture limit even at 100 m GSD"
         if requested_gsd is None
-        else "Imagery output exceeds the safe texture limit; use Auto or a coarser GSD"
+        else (
+            f"Imagery output exceeds the safe texture limit: {estimate.pixel_count:,} pixels "
+            f"at {requested_gsd:g} m/pixel (limit {maximum_pixels:,}). "
+            "Use Auto, a coarser imagery resolution, or a smaller area"
+        )
     )
+
+
+def texture_tile_dimension(maximum_pixels: int) -> int:
+    """Bound each decoded texture, independently of total ROI pixel count."""
+    return min(PLANNING_WMS_TILE_DIMENSION, math.isqrt(maximum_pixels))

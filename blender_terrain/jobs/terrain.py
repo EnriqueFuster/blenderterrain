@@ -26,12 +26,15 @@ from ..core import (
     create_import_plan,
     geographic_source_bounds,
     process_elevation_tiles,
-    process_gebco_tiles,
 )
 from ..core.acquisition import AcquiredRasterLayer, RasterAcquirer, acquire_plan_layers
-from ..errors import JobCancelled, NoCoverageError, RasterFormatError, UserInputError
-from ..providers.registry import build_raster_acquirers
-from ..providers.spain_crs import split_spain_bbox_by_utm_zone
+from ..core.planning import catalog_grid_options
+from ..errors import JobCancelled, NoCoverageError, UserInputError
+from ..providers.registry import (
+    bathymetry_processor,
+    build_raster_acquirers,
+    projected_work_areas,
+)
 
 
 class ElevationProcessor(Protocol):
@@ -131,13 +134,11 @@ def prepare_confirmed_elevation(
         manual_tile_columns,
         maximum_elevation_samples=maximum_elevation_samples,
         maximum_imagery_pixels=maximum_imagery_pixels,
-        native_resolution_override=product.capabilities.native_resolution_m,
-        use_global_utm=product.jurisdiction == "global",
-        working_crs_epsg=None if product.wms is None else product.wms.crs_epsg,
-        work_areas_override=(
-            split_spain_bbox_by_utm_zone(plan.request.roi)
-            if product.provider_id == "ign_cnig"
-            else None
+        **catalog_grid_options(product),
+        work_areas_override=projected_work_areas(product, plan.request.roi),
+        imagery_native_resolution_metres=(
+            0.25 if imagery_selection is None
+            else catalog.product(imagery_selection.product_id).capabilities.native_resolution_m
         ),
     )
     resolved_request = LayerRequest(
@@ -226,7 +227,6 @@ def prepare_confirmed_bathymetry(
     if (
         product.provider_id != selection.provider_id
         or product.capabilities.kind is not DatasetKind.BATHYMETRY
-        or product.id != "GEBCO_2026"
     ):
         raise UserInputError("Selected bathymetry product is not supported by this worker")
     request = plan.request.layer(DatasetKind.BATHYMETRY)
@@ -242,14 +242,8 @@ def prepare_confirmed_bathymetry(
         acquirer_factory,
         geographic_source_bounds(import_plan),
     )[0]
-    tid_path = next((path for path in acquired.auxiliary_paths if path.name == "tid.npy"), None)
-    if tid_path is None or len(acquired.paths) != 1:
-        raise RasterFormatError("GEBCO elevation and TID windows are required")
-    tiles = process_gebco_tiles(
-        acquired.paths[0],
-        tid_path,
-        import_plan,
-        processing_callback,
-        region,
-    )
+    processor = bathymetry_processor(product.id)
+    if processor is None:
+        raise UserInputError("Selected bathymetry product has no processing adapter")
+    tiles = processor(acquired, import_plan, processing_callback, region)
     return PreparedBathymetry(acquired, tiles)

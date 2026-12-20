@@ -25,6 +25,7 @@ from ..core import (
     projected_texture_transform,
 )
 from ..errors import RasterFormatError
+from ..jobs.models import RESULT_SCHEMA_VERSION
 from ..models import ProjectedBounds
 
 SMOOTH_BY_ANGLE_MODIFIER_NAME = "Terrain Smooth by Angle"
@@ -119,8 +120,8 @@ def create_terrain_objects(
     collection["blender_terrain_attribution"] = str(
         provenance.get("attribution", provenance["source"])
     )
-    collection["blender_terrain_data_policy_url"] = provenance["data_policy_url"]
-    collection["blender_terrain_data_license"] = provenance["license"]
+    collection["blender_terrain_data_policy_url"] = provenance["data_policy_url"] or ""
+    collection["blender_terrain_data_license"] = provenance["license"] or ""
     collection["blender_terrain_retrieved_at_utc"] = provenance["retrieved_at_utc"]
     collection["blender_terrain_vertical_scale"] = vertical_scale
     collection["blender_terrain_strength_multiplier"] = 1.0
@@ -521,7 +522,10 @@ def _create_imagery_material(
     links = material.node_tree.links
     output = nodes.new("ShaderNodeOutputMaterial")
     shader = nodes.new("ShaderNodeBsdfPrincipled")
-    shader.inputs["Roughness"].default_value = 0.8
+    shader.inputs["Roughness"].default_value = 1.0
+    specular = shader.inputs.get("Specular IOR Level")
+    if specular is not None:
+        specular.default_value = 0.0
     coordinates = nodes.new("ShaderNodeTexCoord")
     color_socket = None
     for index, (entry, transform) in enumerate(coverage):
@@ -531,7 +535,7 @@ def _create_imagery_material(
         mapping.inputs[2].default_value = (transform.offset_u, transform.offset_v, 0.0)
         links.new(coordinates.outputs["Generated"], mapping.inputs[0])
         texture = nodes.new("ShaderNodeTexImage")
-        texture.name = f"PNOA_{index:03d}"
+        texture.name = f"BlenderTerrain_Imagery_{index:03d}"
         texture.image = bpy.data.images.load(str(entry.path), check_existing=True)
         texture.image.colorspace_settings.name = "sRGB"
         texture.extension = "CLIP"
@@ -605,7 +609,7 @@ def _read_result(path: Path) -> dict[str, Any]:
         raise RasterFormatError("Cannot read the completed delivery result") from exc
     if (
         not isinstance(payload, dict)
-        or payload.get("schema_version") != 2
+        or payload.get("schema_version") not in {2, RESULT_SCHEMA_VERSION}
         or payload.get("state") not in {"COMPLETE", "COMPLETE_WITH_WARNINGS"}
     ):
         raise RasterFormatError("Delivery result is not complete")
@@ -641,8 +645,8 @@ def _parse_manifest(
             or not isinstance(request["elevation_resolution_metres"], (int, float))
             or not isinstance(request["use_imagery"], bool)
             or not isinstance(provenance["source"], str)
-            or not isinstance(provenance["data_policy_url"], str)
-            or not isinstance(provenance["license"], str)
+            or not isinstance(provenance["data_policy_url"], (str, type(None)))
+            or not isinstance(provenance["license"], (str, type(None)))
             or not isinstance(provenance["retrieved_at_utc"], str)
         ):
             raise TypeError

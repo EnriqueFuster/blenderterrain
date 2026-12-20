@@ -6,7 +6,7 @@ import math
 from dataclasses import dataclass
 from enum import StrEnum
 
-from ..core.roi import BBoxWGS84
+from ..core.roi import BBoxWGS84, RegionOfInterest
 from ..errors import SelectionError
 from .candidates import CandidateSet, LicenseProfile
 from .models import DatasetKind
@@ -39,13 +39,21 @@ class AcquisitionRequest:
     roi: BBoxWGS84
     layers: tuple[LayerRequest, ...]
     license_profile: LicenseProfile = LicenseProfile.COMMERCIAL_SAFE
+    region: RegionOfInterest | None = None
 
     def __post_init__(self) -> None:
+        if self.region is not None and self.region.bounds != self.roi:
+            raise SelectionError("ROI geometry bounds differ from the request bounds")
         kinds = tuple(layer.kind for layer in self.layers)
         if not kinds:
             raise SelectionError("An acquisition request must contain at least one layer")
         if len(kinds) != len(set(kinds)):
             raise SelectionError("An acquisition request cannot repeat a layer kind")
+
+    @property
+    def geometry(self) -> RegionOfInterest:
+        """Interpret legacy bounds-only requests as rectangular polygons."""
+        return self.region or RegionOfInterest.from_bbox(self.roi)
 
     def layer(self, kind: DatasetKind) -> LayerRequest:
         for layer in self.layers:
@@ -127,6 +135,7 @@ def create_acquisition_plan(
         candidates = sets_by_kind[selection.kind]
         if (
             candidates.roi != request.roi
+            or candidates.region != request.geometry
             or candidates.license_profile is not request.license_profile
         ):
             raise SelectionError("Candidate set is stale for the acquisition request")

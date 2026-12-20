@@ -1,0 +1,312 @@
+<WMS_Capabilities xmlns="http://www.opengis.net/wms" xmlns:qgs="http://www.qgis.org/wms" xmlns:sld="http://www.opengis.net/sld" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.opengis.net/wms http://schemas.opengis.net/wms/1.3.0/capabilities_1_3_0.xsd http://www.opengis.net/sld http://schemas.opengis.net/sld/1.1.0/sld_capabilities.xsd http://www.qgis.org/wms http:///ows/pg/qwc_config/DIR_orto_mosaico?SERVICE=WMS&amp;REQUEST=GetSchemaExtension" version="1.3.0">
+ <Service>
+  <Name>WMS</Name>
+  <Title>Untitled</Title>
+  <KeywordList>
+   <Keyword vocabulary="ISO">infoMapAccessService</Keyword>
+  </KeywordList>
+  <OnlineResource xlink:href="https://irig-sig.madeira.gov.pt/ows/pg/qwc_config/DIR_orto_mosaico" xlink:type="simple" />
+  <Fees>conditions unknown</Fees>
+  <AccessConstraints>None</AccessConstraints>
+ </Service>
+ <Capability>
+  <Request>
+   <GetCapabilities>
+    <Format>text/xml</Format>
+    <DCPType>
+     <HTTP>
+      <Get>
+       <OnlineResource xlink:href="https://irig-sig.madeira.gov.pt/ows/pg/qwc_config/DIR_orto_mosaico" xlink:type="simple" />
+      </Get>
+     </HTTP>
+    </DCPType>
+   </GetCapabilities>
+   <GetMap>
+    <Format>image/jpeg</Format>
+    <Format>image/png</Format>
+    <Format>image/png; mode=16bit</Format>
+    <Format>image/png; mode=8bit</Format>
+    <Format>image/png; mode=1bit</Format>
+    <Format>application/dxf</Format>
+    <Format>application/pdf</Format>
+    <DCPType>
+     <HTTP>
+      <Get>
+       <OnlineResource xlink:href="https://irig-sig.madeira.gov.pt/ows/pg/qwc_config/DIR_orto_mosaico" xlink:type="simple" />
+      </Get>
+     </HTTP>
+    </DCPType>
+   </GetMap>
+   <GetFeatureInfo>
+    <Format>text/plain</Format>
+    <Format>text/html</Format>
+    <Format>text/xml</Format>
+    <Format>application/vnd.ogc.gml</Format>
+    <Format>application/json</Format>
+    <Format>application/geo+json</Format>
+    <DCPType>
+     <HTTP>
+      <Get>
+       <OnlineResource xlink:href="https://irig-sig.madeira.gov.pt/api/v1/featureinfo/pg/qwc_config/DIR_orto_mosaico" xlink:type="simple" />
+      </Get>
+     </HTTP>
+    </DCPType>
+   </GetFeatureInfo>
+   <sld:GetLegendGraphic>
+    <Format>image/jpeg</Format>
+    <Format>image/png</Format>
+    <Format>application/json</Format>
+    <DCPType>
+     <HTTP>
+      <Get>
+       <OnlineResource xlink:href="https://irig-sig.madeira.gov.pt/api/v1/legend/pg/qwc_config/DIR_orto_mosaico" xlink:type="simple" />
+      </Get>
+     </HTTP>
+    </DCPType>
+   </sld:GetLegendGraphic>
+   <sld:DescribeLayer>
+    <Format>text/xml</Format>
+    <DCPType>
+     <HTTP>
+      <Get>
+       <OnlineResource xlink:href="https://irig-sig.madeira.gov.pt/ows/pg/qwc_config/DIR_orto_mosaico" xlink:type="simple" />
+      </Get>
+     </HTTP>
+    </DCPType>
+   </sld:DescribeLayer>
+   <qgs:GetStyles>
+    <Format>text/xml</Format>
+    <DCPType>
+     <HTTP>
+      <Get>
+       <OnlineResource xlink:href="https://irig-sig.madeira.gov.pt/ows/pg/qwc_config/DIR_orto_mosaico" xlink:type="simple" />
+      </Get>
+     </HTTP>
+    </DCPType>
+   </qgs:GetStyles>
+  </Request>
+  <Exception>
+   <Format>XML</Format>
+  </Exception>
+  <sld:UserDefinedSymbolization UserStyle="1" InlineFeature="0" SupportSLD="1" UserLayer="0" RemoteWFS="0" RemoteWCS="0" />
+  <Layer queryable="1">
+   <Title>Untitled</Title>
+   <KeywordList>
+    <Keyword vocabulary="ISO">infoMapAccessService</Keyword>
+   </KeywordList>
+   <CRS>CRS:84</CRS>
+   <CRS>EPSG:5016</CRS>
+   <CRS>EPSG:4326</CRS>
+   <CRS>EPSG:3857</CRS>
+   <EX_GeographicBoundingBox>
+    <westBoundLongitude>-17.788349</westBoundLongitude>
+    <eastBoundLongitude>-15.715359</eastBoundLongitude>
+    <southBoundLatitude>32.281224</southBoundLatitude>
+    <northBoundLatitude>33.312493</northBoundLatitude>
+   </EX_GeographicBoundingBox>
+   <BoundingBox CRS="EPSG:3857" maxy="3936855.979" minx="-1980189.921" maxx="-1749425.862" miny="3800282.624" />
+   <BoundingBox CRS="EPSG:4326" maxy="-15.715359" minx="32.281224" maxx="33.312493" miny="-17.788349" />
+   <BoundingBox CRS="EPSG:5016" maxy="3686164.286" minx="240318.648" maxx="432657.503" miny="3574946.681" />
+   <Layer queryable="1">
+    <Name>Concelhos</Name>
+    <Title>Concelhos</Title>
+    <CRS>CRS:84</CRS>
+    <CRS>EPSG:5016</CRS>
+    <CRS>EPSG:4326</CRS>
+    <CRS>EPSG:3857</CRS>
+    <EX_GeographicBoundingBox>
+     <westBoundLongitude>-17.27361</westBoundLongitude>
+     <eastBoundLongitude>-15.852728</eastBoundLongitude>
+     <southBoundLatitude>30.014592</southBoundLatitude>
+     <northBoundLatitude>33.131674</northBoundLatitude>
+    </EX_GeographicBoundingBox>
+    <BoundingBox CRS="EPSG:3857" maxy="3912794.639" minx="-1922889.432" maxx="-1764717.618" miny="3505425.576" />
+    <BoundingBox CRS="EPSG:4326" maxy="-15.852728" minx="30.014591" maxx="33.131675" miny="-17.27361" />
+    <BoundingBox CRS="EPSG:5016" maxy="3666230.25" minx="287859.906" maxx="417779.75" miny="3322439.75" />
+    <Style>
+     <Name>padrão</Name>
+     <Title>padrão</Title>
+     <LegendURL>
+      <Format>image/png</Format>
+      <OnlineResource xlink:href="https://irig-sig.madeira.gov.pt/api/v1/legend/pg/qwc_config/DIR_orto_mosaico?SERVICE=WMS&amp;VERSION=1.3.0&amp;REQUEST=GetLegendGraphic&amp;LAYER=Concelhos&amp;FORMAT=image%2Fpng&amp;STYLE=padr%C3%A3o&amp;SLD_VERSION=1.1.0" xlink:type="simple" />
+     </LegendURL>
+    </Style>
+   </Layer>
+   <Layer queryable="1">
+    <Name>Ortos</Name>
+    <Title>Ortos</Title>
+    <CRS>CRS:84</CRS>
+    <CRS>EPSG:5016</CRS>
+    <CRS>EPSG:4326</CRS>
+    <CRS>EPSG:3857</CRS>
+    <EX_GeographicBoundingBox>
+     <westBoundLongitude>-17.280848</westBoundLongitude>
+     <eastBoundLongitude>-16.273739</eastBoundLongitude>
+     <southBoundLatitude>32.395184</southBoundLatitude>
+     <northBoundLatitude>33.128891</northBoundLatitude>
+    </EX_GeographicBoundingBox>
+    <BoundingBox CRS="EPSG:3857" maxy="3912424.552" minx="-1923695.192" maxx="-1811584.369" miny="3815297.189" />
+    <BoundingBox CRS="EPSG:4326" maxy="-16.273739" minx="32.395184" maxx="33.128891" miny="-17.280848" />
+    <BoundingBox CRS="EPSG:5016" maxy="3666300" minx="286600" maxx="381000" miny="3585300" />
+    <Layer queryable="1">
+     <Name>desertas</Name>
+     <Title>desertas</Title>
+     <Abstract>Ortofotomapa Ilhas Desertas</Abstract>
+     <KeywordList>
+      <Keyword>Ortofotomapas</Keyword>
+     </KeywordList>
+     <CRS>CRS:84</CRS>
+     <CRS>EPSG:5016</CRS>
+     <CRS>EPSG:4326</CRS>
+     <CRS>EPSG:3857</CRS>
+     <EX_GeographicBoundingBox>
+      <westBoundLongitude>-16.55573</westBoundLongitude>
+      <eastBoundLongitude>-16.450276</eastBoundLongitude>
+      <southBoundLatitude>32.395184</southBoundLatitude>
+      <northBoundLatitude>32.594801</northBoundLatitude>
+     </EX_GeographicBoundingBox>
+     <BoundingBox CRS="EPSG:3857" maxy="3841643.127" minx="-1842975.379" maxx="-1831236.418" miny="3815297.189" />
+     <BoundingBox CRS="EPSG:4326" maxy="-16.450276" minx="32.395184" maxx="32.594801" miny="-16.55573" />
+     <BoundingBox CRS="EPSG:5016" maxy="3607300" minx="354000" maxx="363600" miny="3585300" />
+     <Style>
+      <Name>padrão</Name>
+      <Title>padrão</Title>
+      <LegendURL>
+       <Format>image/png</Format>
+       <OnlineResource xlink:href="https://irig-sig.madeira.gov.pt/api/v1/legend/pg/qwc_config/DIR_orto_mosaico?SERVICE=WMS&amp;VERSION=1.3.0&amp;REQUEST=GetLegendGraphic&amp;LAYER=desertas&amp;FORMAT=image%2Fpng&amp;STYLE=padr%C3%A3o&amp;SLD_VERSION=1.1.0" xlink:type="simple" />
+      </LegendURL>
+     </Style>
+     <Attribution>
+      <Title>DROT</Title>
+      <OnlineResource xlink:href="https://www.madeira.gov.pt/drote/" xlink:type="simple" />
+     </Attribution>
+    </Layer>
+    <Layer queryable="1">
+     <Name>portosanto</Name>
+     <Title>portosanto</Title>
+     <CRS>CRS:84</CRS>
+     <CRS>EPSG:5016</CRS>
+     <CRS>EPSG:4326</CRS>
+     <CRS>EPSG:3857</CRS>
+     <EX_GeographicBoundingBox>
+      <westBoundLongitude>-16.412872</westBoundLongitude>
+      <eastBoundLongitude>-16.273739</eastBoundLongitude>
+      <southBoundLatitude>32.992147</southBoundLatitude>
+      <northBoundLatitude>33.128891</northBoundLatitude>
+     </EX_GeographicBoundingBox>
+     <BoundingBox CRS="EPSG:3857" maxy="3912424.552" minx="-1827072.541" maxx="-1811584.369" miny="3894261.664" />
+     <BoundingBox CRS="EPSG:4326" maxy="-16.273739" minx="32.992147" maxx="33.128891" miny="-16.412872" />
+     <BoundingBox CRS="EPSG:5016" maxy="3666300" minx="368200" maxx="381000" miny="3651300" />
+     <Style>
+      <Name>padrão</Name>
+      <Title>padrão</Title>
+      <LegendURL>
+       <Format>image/png</Format>
+       <OnlineResource xlink:href="https://irig-sig.madeira.gov.pt/api/v1/legend/pg/qwc_config/DIR_orto_mosaico?SERVICE=WMS&amp;VERSION=1.3.0&amp;REQUEST=GetLegendGraphic&amp;LAYER=portosanto&amp;FORMAT=image%2Fpng&amp;STYLE=padr%C3%A3o&amp;SLD_VERSION=1.1.0" xlink:type="simple" />
+      </LegendURL>
+     </Style>
+    </Layer>
+    <Layer queryable="1">
+     <Name>madeira_p3</Name>
+     <Title>madeira_p3</Title>
+     <CRS>CRS:84</CRS>
+     <CRS>EPSG:5016</CRS>
+     <CRS>EPSG:4326</CRS>
+     <CRS>EPSG:3857</CRS>
+     <EX_GeographicBoundingBox>
+      <westBoundLongitude>-17.226205</westBoundLongitude>
+      <eastBoundLongitude>-16.644725</eastBoundLongitude>
+      <southBoundLatitude>32.673689</southBoundLatitude>
+      <northBoundLatitude>32.745755</northBoundLatitude>
+     </EX_GeographicBoundingBox>
+     <BoundingBox CRS="EPSG:3857" maxy="3861605.497" minx="-1917612.311" maxx="-1852882.362" miny="3852071.387" />
+     <BoundingBox CRS="EPSG:4326" maxy="-16.644725" minx="32.673689" maxx="32.745755" miny="-17.226205" />
+     <BoundingBox CRS="EPSG:5016" maxy="3624300" minx="291400" maxx="345800" miny="3617300" />
+     <Style>
+      <Name>padrão</Name>
+      <Title>padrão</Title>
+      <LegendURL>
+       <Format>image/png</Format>
+       <OnlineResource xlink:href="https://irig-sig.madeira.gov.pt/api/v1/legend/pg/qwc_config/DIR_orto_mosaico?SERVICE=WMS&amp;VERSION=1.3.0&amp;REQUEST=GetLegendGraphic&amp;LAYER=madeira_p3&amp;FORMAT=image%2Fpng&amp;STYLE=padr%C3%A3o&amp;SLD_VERSION=1.1.0" xlink:type="simple" />
+      </LegendURL>
+     </Style>
+    </Layer>
+    <Layer queryable="1">
+     <Name>madeira_p2</Name>
+     <Title>madeira_p2</Title>
+     <CRS>CRS:84</CRS>
+     <CRS>EPSG:5016</CRS>
+     <CRS>EPSG:4326</CRS>
+     <CRS>EPSG:3857</CRS>
+     <EX_GeographicBoundingBox>
+      <westBoundLongitude>-17.261472</westBoundLongitude>
+      <eastBoundLongitude>-16.680027</eastBoundLongitude>
+      <southBoundLatitude>32.736176</southBoundLatitude>
+      <northBoundLatitude>32.790386</northBoundLatitude>
+     </EX_GeographicBoundingBox>
+     <BoundingBox CRS="EPSG:3857" maxy="3867514.031" minx="-1921538.268" maxx="-1856812.2" miny="3860337.931" />
+     <BoundingBox CRS="EPSG:4326" maxy="-16.680027" minx="32.736176" maxx="32.790386" miny="-17.261472" />
+     <BoundingBox CRS="EPSG:5016" maxy="3629300" minx="288200" maxx="342600" miny="3624300" />
+     <Style>
+      <Name>padrão</Name>
+      <Title>padrão</Title>
+      <LegendURL>
+       <Format>image/png</Format>
+       <OnlineResource xlink:href="https://irig-sig.madeira.gov.pt/api/v1/legend/pg/qwc_config/DIR_orto_mosaico?SERVICE=WMS&amp;VERSION=1.3.0&amp;REQUEST=GetLegendGraphic&amp;LAYER=madeira_p2&amp;FORMAT=image%2Fpng&amp;STYLE=padr%C3%A3o&amp;SLD_VERSION=1.1.0" xlink:type="simple" />
+      </LegendURL>
+     </Style>
+    </Layer>
+    <Layer queryable="1">
+     <Name>madeira_p1</Name>
+     <Title>madeira_p1</Title>
+     <CRS>CRS:84</CRS>
+     <CRS>EPSG:5016</CRS>
+     <CRS>EPSG:4326</CRS>
+     <CRS>EPSG:3857</CRS>
+     <EX_GeographicBoundingBox>
+      <westBoundLongitude>-17.280848</westBoundLongitude>
+      <eastBoundLongitude>-16.834587</eastBoundLongitude>
+      <southBoundLatitude>32.780935</southBoundLatitude>
+      <northBoundLatitude>32.878388</northBoundLatitude>
+     </EX_GeographicBoundingBox>
+     <BoundingBox CRS="EPSG:3857" maxy="3879172.988" minx="-1923695.192" maxx="-1874017.705" miny="3866262.763" />
+     <BoundingBox CRS="EPSG:4326" maxy="-16.834587" minx="32.780935" maxx="32.878388" miny="-17.280848" />
+     <BoundingBox CRS="EPSG:5016" maxy="3639300" minx="286600" maxx="328200" miny="3629300" />
+     <Style>
+      <Name>padrão</Name>
+      <Title>padrão</Title>
+      <LegendURL>
+       <Format>image/png</Format>
+       <OnlineResource xlink:href="https://irig-sig.madeira.gov.pt/api/v1/legend/pg/qwc_config/DIR_orto_mosaico?SERVICE=WMS&amp;VERSION=1.3.0&amp;REQUEST=GetLegendGraphic&amp;LAYER=madeira_p1&amp;FORMAT=image%2Fpng&amp;STYLE=padr%C3%A3o&amp;SLD_VERSION=1.1.0" xlink:type="simple" />
+      </LegendURL>
+     </Style>
+    </Layer>
+    <Layer queryable="1">
+     <Name>madeira_p4</Name>
+     <Title>madeira_p4</Title>
+     <CRS>CRS:84</CRS>
+     <CRS>EPSG:5016</CRS>
+     <CRS>EPSG:4326</CRS>
+     <CRS>EPSG:3857</CRS>
+     <EX_GeographicBoundingBox>
+      <westBoundLongitude>-17.088212</westBoundLongitude>
+      <eastBoundLongitude>-16.780125</eastBoundLongitude>
+      <southBoundLatitude>32.621946</southBoundLatitude>
+      <northBoundLatitude>32.680771</northBoundLatitude>
+     </EX_GeographicBoundingBox>
+     <BoundingBox CRS="EPSG:3857" maxy="3853007.902" minx="-1902250.98" maxx="-1867954.986" miny="3845230.461" />
+     <BoundingBox CRS="EPSG:4326" maxy="-16.780125" minx="32.621946" maxx="32.680771" miny="-17.088212" />
+     <BoundingBox CRS="EPSG:5016" maxy="3617300" minx="304200" maxx="333000" miny="3611300" />
+     <Style>
+      <Name>padrão</Name>
+      <Title>padrão</Title>
+      <LegendURL>
+       <Format>image/png</Format>
+       <OnlineResource xlink:href="https://irig-sig.madeira.gov.pt/api/v1/legend/pg/qwc_config/DIR_orto_mosaico?SERVICE=WMS&amp;VERSION=1.3.0&amp;REQUEST=GetLegendGraphic&amp;LAYER=madeira_p4&amp;FORMAT=image%2Fpng&amp;STYLE=padr%C3%A3o&amp;SLD_VERSION=1.1.0" xlink:type="simple" />
+      </LegendURL>
+     </Style>
+    </Layer>
+   <Style><Name>default</Name><Title>default</Title><LegendURL><Format>image/png</Format><OnlineResource xlink:href="https://irig-sig.madeira.gov.pt/api/v1/legend/pg/qwc_config/DIR_orto_mosaico?SERVICE=WMS&amp;VERSION=1.3.0&amp;REQUEST=GetLegendGraphic&amp;LAYER=Ortos&amp;FORMAT=image%2Fpng&amp;STYLE=padr%C3%A3o&amp;SLD_VERSION=1.1.0" xlink:type="simple" /></LegendURL></Style></Layer>
+  <Style><Name>default</Name><Title>default</Title></Style></Layer>
+ </Capability>
+</WMS_Capabilities>

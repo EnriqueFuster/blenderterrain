@@ -36,7 +36,7 @@ def transfer_message(transfer: TransferProgress) -> str:
         "imagery": "imagery",
         "dtm": "DTM",
         "dsm": "DSM",
-        "bathymetry": "GEBCO bathymetry",
+        "bathymetry": "bathymetry",
     }.get(transfer.kind, transfer.kind)
     position = f"{transfer.file_index + 1}/{transfer.file_count}"
     if transfer.cached:
@@ -74,6 +74,12 @@ def build_result_payload(
     bathymetry_product = (
         None if bathymetry is None else catalog.product(bathymetry.acquired.product_id)
     )
+    imagery_selection = job.plan.selections.for_kind(DatasetKind.IMAGERY)
+    unavailable_imagery_name = (
+        "Selected imagery source"
+        if imagery_selection is None
+        else catalog.product(imagery_selection.product_id).name
+    )
     source_layers = (
         ([] if elevation.acquired is None else [elevation.acquired])
         + ([] if bathymetry is None else [bathymetry.acquired])
@@ -100,7 +106,10 @@ def build_result_payload(
             else []
         )
         + (
-            ["WorldCover has no imagery for this ROI; no texture was prepared"]
+            [
+                f"{unavailable_imagery_name} has no imagery data for this ROI; "
+                "no texture was prepared"
+            ]
             if imagery_unavailable
             else []
         )
@@ -169,7 +178,7 @@ def build_result_payload(
 
 def _source_payload(layer: AcquiredRasterLayer, catalog: Catalog) -> dict[str, object]:
     product = catalog.product(layer.product_id)
-    return {
+    payload: dict[str, object] = {
         "provider_id": layer.provider_id,
         "product_id": layer.product_id,
         "kind": layer.kind.value,
@@ -178,6 +187,24 @@ def _source_payload(layer: AcquiredRasterLayer, catalog: Catalog) -> dict[str, o
         "paths": [str(path) for path in layer.paths],
         "auxiliary_paths": [str(path) for path in layer.auxiliary_paths],
     }
+    manifest = _source_manifest(layer)
+    if manifest is not None:
+        payload["manifest"] = manifest
+    return payload
+
+
+def _source_manifest(acquired: AcquiredRasterLayer) -> dict[str, object] | None:
+    path = next(
+        (path for path in acquired.auxiliary_paths if path.name == "source_manifest.json"),
+        None,
+    )
+    if path is None:
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return payload if isinstance(payload, dict) else None
 
 
 def _uncertainty_summary(acquired: AcquiredRasterLayer) -> dict[str, object] | None:
@@ -245,13 +272,13 @@ def write_processed_bathymetry(
             f"r{processed.tile.row}_c{processed.tile.column}"
         )
         elevation_path = directory / f"{stem}.npy"
-        tid_path = directory / f"{stem}_tid.npy"
+        classification_path = directory / f"{stem}_classification.npy"
         write_elevation_array(elevation_path, processed.elevation)
-        write_quality_array(tid_path, processed.tid)
+        write_quality_array(classification_path, processed.classification)
         payload.append(
             {
                 "path": str(elevation_path),
-                "tid_path": str(tid_path),
+                "classification_path": str(classification_path),
                 "bounds": asdict(processed.tile.bounds),
                 "rows": processed.tile.rows,
                 "columns": processed.tile.columns,

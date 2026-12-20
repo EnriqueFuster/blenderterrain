@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from uuid import uuid4
 
 import numpy as np
 from numpy.typing import NDArray
@@ -36,7 +37,7 @@ def _write_array(path: Path, data: NDArray[np.float32] | NDArray[np.uint8]) -> N
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
         raise RasterFormatError(f"Processed elevation output already exists: {path.name}")
-    part_path = path.with_name(path.name + ".part")
+    part_path = path.with_name(f"{path.name}.{uuid4().hex}.part")
     try:
         with part_path.open("xb") as stream:
             np.save(stream, data, allow_pickle=False)

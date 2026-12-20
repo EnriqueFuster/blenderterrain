@@ -14,7 +14,11 @@ class NoCoverageError(BlenderTerrainError):
 
 
 class PlanningLimitExceeded(UserInputError):
-    """Raised when requested output exceeds a hard MVP safety budget."""
+    """Requested processing exceeds the budget; source coverage may still be checked."""
+
+    def __init__(self, message: str, *, suggested_resolution: float | None = None) -> None:
+        super().__init__(message)
+        self.suggested_resolution = suggested_resolution
 
 
 class SelectionError(UserInputError):

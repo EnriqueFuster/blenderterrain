@@ -7,8 +7,10 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
-from ..errors import JobFormatError
+from ..errors import DownloadIntegrityError, JobFormatError
+from ..io.atomic import finalize_part
 from .acquisition_job import AcquisitionJob
 from .models import RESULT_SCHEMA_VERSION, DiscoveryJob, JobState, ProgressEvent
 
@@ -19,7 +21,7 @@ def write_discovery_job(path: Path, job: DiscoveryJob) -> None:
     """Create a job file atomically without overwriting an existing job."""
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    _write_json_atomic(path, job.to_dict(), overwrite=False)
+    _write_json_atomic(path, job.to_dict())
 
 
 def read_discovery_job(path: Path) -> DiscoveryJob:
@@ -36,7 +38,7 @@ def write_acquisition_job(path: Path, job: AcquisitionJob) -> None:
     """Create a confirmed acquisition job without overwriting prior evidence."""
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    _write_json_atomic(path, job.to_dict(), overwrite=False)
+    _write_json_atomic(path, job.to_dict())
 
 
 def read_acquisition_job(path: Path) -> AcquisitionJob:
@@ -92,7 +94,7 @@ def write_result(path: Path, payload: dict[str, Any]) -> None:
     """Publish a terminal result atomically without replacing prior evidence."""
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    _write_json_atomic(path, payload, overwrite=False)
+    _write_json_atomic(path, payload)
 
 
 def finish_job_error(
@@ -128,9 +130,9 @@ def is_cancellation_requested(job_directory: Path) -> bool:
     return (job_directory / CANCELLATION_FILENAME).is_file()
 
 
-def _write_json_atomic(path: Path, payload: dict[str, Any], overwrite: bool) -> None:
-    temporary = path.with_name(path.name + ".part")
-    if temporary.exists() or (path.exists() and not overwrite):
+def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
+    temporary = path.with_name(f"{path.name}.{uuid4().hex}.part")
+    if path.exists():
         raise JobFormatError(f"Refusing to overwrite job artifact: {path.name}")
     encoded = json.dumps(payload, indent=2, sort_keys=True) + "\n"
     try:
@@ -138,7 +140,10 @@ def _write_json_atomic(path: Path, payload: dict[str, Any], overwrite: bool) -> 
             stream.write(encoded)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, path)
+        try:
+            finalize_part(temporary, path)
+        except DownloadIntegrityError as exc:
+            raise JobFormatError(f"Refusing to overwrite job artifact: {path.name}") from exc
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise

@@ -7,9 +7,12 @@ import struct
 import zlib
 from collections.abc import Callable
 from pathlib import Path
+from typing import cast
+from uuid import uuid4
 
 import numpy as np
 from numpy.typing import NDArray
+from pyproj import CRS
 
 from ..errors import RasterFormatError
 from ..models import ProjectedBounds
@@ -44,7 +47,7 @@ def write_geotiff(
     if path.exists():
         raise RasterFormatError(f"Refusing to overwrite GeoTIFF: {path.name}")
 
-    part = path.with_name(path.name + ".part")
+    part = path.with_name(f"{path.name}.{uuid4().hex}.part")
     try:
         _write_bigtiff(
             part,
@@ -81,7 +84,11 @@ def _write_bigtiff(
                 _TILE_SIZE,
                 _TILE_SIZE,
             )
-            tile = np.zeros(tile_shape, dtype=data.dtype)
+            # The public writer has already restricted data to Float32 or UInt8.
+            tile = cast(
+                NDArray[np.float32] | NDArray[np.uint8],
+                np.zeros(tile_shape, dtype=data.dtype),
+            )
             row = tile_row * _TILE_SIZE
             column = tile_column * _TILE_SIZE
             source = data[
@@ -98,7 +105,12 @@ def _write_bigtiff(
     scale_y = (bounds.north - bounds.south) / (height - 1 if pixel_is_point else height)
     pixel_scale = struct.pack("<3d", scale_x, scale_y, 0.0)
     tiepoint = struct.pack("<6d", 0.0, 0.0, 0.0, bounds.west, bounds.north, 0.0)
-    model_type = 2 if 4000 <= bounds.epsg < 5000 else 1
+    crs = CRS.from_epsg(bounds.epsg)
+    if not (crs.is_projected or crs.is_geographic) or len(crs.axis_info) != 2:
+        raise RasterFormatError(
+            "GeoTIFF export requires a two-dimensional geographic or projected CRS"
+        )
+    model_type = 2 if crs.is_geographic else 1
     crs_key = 2048 if model_type == 2 else 3072
     geo_keys = struct.pack(
         "<16H",
@@ -199,7 +211,7 @@ def _horizontal_difference(data: NDArray[np.float32] | NDArray[np.uint8]) -> NDA
     encoded = np.empty_like(unsigned)
     encoded[:, 0] = unsigned[:, 0]
     encoded[:, 1:] = unsigned[:, 1:] - unsigned[:, :-1]
-    return encoded.view(np.uint8)
+    return np.asarray(encoded.view(np.uint8), dtype=np.uint8)
 
 
 def _inline_shorts(values: tuple[int, ...]) -> int:

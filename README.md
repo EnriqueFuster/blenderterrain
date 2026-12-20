@@ -1,160 +1,139 @@
 # BlenderTerrain
 
-BlenderTerrain is an independent, from-scratch terrain acquisition and Blender
-import tool. It combines Spain's official IGN/CNIG products with traceable
-worldwide fallback products where their declared coverage permits.
+BlenderTerrain integrates the download, preparation and import of open raster data
+into Blender. It combines national elevation models and orthophotos at the finest
+source resolutions available through the supported products with global terrain
+and satellite imagery sources.
 
-## Current status
+National datasets include elevation grids down to **0.5 m** and orthophoto grids
+down to **0.1 m** where available. Global elevation models are also included:
+GEDTM30 provides modelled terrain and Copernicus GLO-30 provides surface elevation,
+both at approximately **30 m** spacing. The extension locates the required tiles,
+prepares the rasters and aligns elevation and imagery to create editable,
+georeferenced terrain at real-world scale.
 
-The Blender 4.5 extension implements an end-to-end workflow: define a WGS84
-bounding box directly or from a centre and metric dimensions, or load Polygon
-and MultiPolygon geometry from GeoJSON, KML, Shapefile, or a selected GeoPackage
-polygon layer, or draw a rectangle or polygon on a browser map; choose a supported
-elevation product and output resolution; optionally request available imagery;
-and create georeferenced Blender mesh objects and materials. Network and raster work runs
-in a background Blender process with observable states and cooperative
-cancellation. Shapefiles require their matching `.prj`; supported input CRSs
-are WGS84, ETRS89, REGCAN95 and their common Spanish UTM zones. GeoPackage files
-are opened read-only and require an explicit Polygon or MultiPolygon layer selection.
+Compatible local surveys and georeferenced imagery can also be imported through
+the same terrain workflow. Raster preparation, material creation and spatial
+alignment are integrated into Blender without requiring a separate GIS application.
 
-The current implementation includes:
+The resulting terrain provides a geographic base for geospatial visualization,
+architecture and landscape design, reconstruction of real locations, masterplanning
+and audiovisual production.
 
-1. paginated discovery for MDT50 cm, MDT02, MDT05, MDT25, MDT200, MDS50 cm,
-   MDS02 and MDS05 without browser automation;
-2. validated, atomic CNIG TIFF downloads and cache reuse;
-3. bounded BigTIFF reading, mosaicking, NoData handling and bilinear resampling;
-4. deterministic terrain tiling with identical shared-edge elevations;
-5. PNOA WMS textures in the supported Spanish ETRS89 UTM zones;
-6. local Blender coordinates with CRS, ROI, source and attribution metadata;
-7. automatic or explicit row-by-column terrain division;
-8. full-resolution persistent heightmaps with a lightweight progressive base mesh
-   or an opt-in full-resolution base mesh;
-9. import-wide and per-object vertical scale, displacement strength, Midlevel and
-   subdivision controls;
-10. optional packing of PNOA images into the `.blend` file;
-11. compatible local elevation TIFF or TIFF-folder processing without copying the
-    source files, with automatic CRS, grid, coverage and ROI validation;
-12. optional automatic 3D viewport `Clip End` adjustment after creation;
-13. optional local PNG terrain imagery using same-name PGW/WLD and PRJ sidecars,
-    validated against the elevation CRS and full spatial extent;
-14. conservative, balanced and large resource profiles that change elevation and
-    imagery planning limits before any download starts;
-15. cache inspection and selective cleanup for elevation, imagery, processed
-    terrain, job records, or incomplete files;
-16. retry of the last interrupted or failed acquisition job, reusing every
-    validated cached file; and
-17. per-stage delivery timing and an explicit cached-file reuse summary; and
-18. worldwide candidate discovery and confirmed acquisition for Copernicus DEM
-    GLO-30 DSM, GEDTM30 modelled DTM with uncertainty and water-mask QA, and the
-    dated ESA WorldCover 2021 Sentinel-2 composite texture.
+https://github.com/user-attachments/assets/a6c5e108-90ac-4955-a260-9287cdbbd15f
 
-Subdivision follows Blender's technical range from 0 to 11. The interface warns
-from level 3 because each additional level can multiply the generated face count
-by four; high values can freeze Blender or exhaust system and GPU memory.
+[Data coverage by country and product](docs/README.md) ·
+[Installation](#installation) ·
+[Terrain creation](#terrain-creation)
 
-The first MVP workflow was validated end to end from an isolated Blender 4.5.3
-extension installation on 2026-08-26 with both MDT02 and MDS02, including live
-PNOA imagery, terrain processing and Blender object creation.
 
-The browser selector communicates with Blender through a temporary token-protected
-server bound only to `127.0.0.1`. PNOA Máxima Actualidad is its default aerial
-imagery background; IGN physical relief, IGN topographic mapping and OpenStreetMap streets
-can be selected without changing the resulting ROI. The ROI is not uploaded by
-BlenderTerrain; internet access is used only to obtain the visible, attributed map
-tiles. The local server closes after confirmation, cancellation, or extension shutdown.
+## Coverage at a glance
 
-Current limitations are deliberate: terrain creation is synchronous, and a large
-number of imagery tiles has not yet been GPU-benchmarked. WorldCover is a static
-2021 composite rather than current orthophotography. GEDTM30 is a modelled DTM
-and Copernicus GLO-30 is a DSM; BlenderTerrain does not silently interchange
-those semantics. The default progressive mesh approaches
-the processed heightmap density around subdivision level 4; higher levels only
-interpolate the available raster samples. Per-object displacement overrides can
-also create visible seams when adjacent objects use different strengths; the
-extension warns when it detects that situation.
-The local-raster mode accepts the constrained CNIG Float32 tiled BigTIFF layouts
-verified by this project, including TIFF horizontal differencing. Other GeoTIFF
-layouts fail explicitly; broad arbitrary-raster support would require shipping a
-larger GDAL-compatible runtime.
+Finest source grid spacing available in supported areas. Coverage and effective
+detail vary by survey; grid spacing is not a guarantee of positional or height accuracy.
 
-No elevation or imagery data is redistributed in this repository.
+| Area | Elevation | Imagery |
+| --- | --- | --- |
+| Spain | IGN/CNIG terrain and surface models down to **0.5 m** where surveyed | PNOA orthophotos, **0.25 m** catalog reference, varying by flight |
+| Mainland Portugal | Original DGT terrain and surface models, **0.5 m / 2 m** with a free DGT account; anonymous derived terrain via Mapterhorn | DGT 2025 RGB orthophotos through WMS, **0.25 m** |
+| Portugal: Madeira region | Madeira island terrain via Mapterhorn, **10 m**; global models elsewhere | Regional orthophotos, **0.1 m**, for Madeira, Porto Santo and Desertas |
+| Portugal: Azores | Original DGT CDD terrain and surface models, **1 m / 5 m / 10 m** with a free account, where published | Regional orthophotos, **0.1 m**, for all nine islands; source editions detailed in the coverage guide |
+| Metropolitan France and Corsica | RGE ALTI terrain **1 m**, MNS-Correl surface **0.5 m** | BD ORTHO **0.2 m** |
+| Switzerland | swisstopo terrain and surface models down to **0.5 m** | SWISSIMAGE **0.1 m** grid, typically **0.2–0.25 m** effective detail in Alpine areas |
+| United Kingdom | **1 m** in England, Wales and selected Scottish survey areas. Northern Ireland terrain **10 m** | Global satellite imagery or a local orthophoto |
+| Worldwide | GEDTM30 modelled terrain and Copernicus GLO-30 surface at **~30 m** | Sentinel-2 RGB imagery and the WorldCover Sentinel-2 composite at **10 m** |
 
-## Architecture direction
+For territorial coverage, survey dates, format limitations, licenses and GEBCO
+seabed coverage, see the [data coverage guide](docs/README.md).
 
-Portable geospatial logic must not import `bpy`. Blender integration will be a
-consumer of tested artifacts produced by the portable layers. Provider-specific
-HTTP and parsing behavior will remain isolated from core geospatial models.
+## Installation
 
-## Install in Blender
+**Requires Blender 4.5 or later.** The extension targets Windows x64, Linux x64 and
+macOS on Intel or Apple Silicon.
 
-Build the extension ZIP with Blender 4.5:
+1. Obtain the installable ZIP through **one of these two options**:
 
-```text
-blender --command extension build --output-dir .artifacts/extension-build
+   - **Packaged extension:** download the BlenderTerrain extension ZIP attached to
+     [GitHub Releases](https://github.com/EnriqueFuster/blenderterrain/releases),
+     when available. Keep it compressed and continue to step 2; no build is required.
+   - **Build from source:** download and extract the
+     [develop source archive](https://github.com/EnriqueFuster/blenderterrain/archive/refs/heads/develop.zip).
+     From the folder containing `blender_manifest.toml`, run
+     `blender --factory-startup --command extension build`.
+     Continue to step 2 with the generated ZIP. The automatically generated
+     **Source code (zip)** archive also requires this build step.
+     If `blender` is not on PATH, use the full path to the Blender executable.
+
+2. In Blender, open **Edit → Preferences → Get Extensions**, choose **Install from
+   Disk** from the menu and select the packaged ZIP.
+3. Set **Cache Directory** in the add-on preferences. Enable **Allow Online Access**
+   to download data. Open the **Terrain** tab in the 3D Viewport sidebar
+   (press **N** if the sidebar is hidden).
+
+## Terrain creation
+
+1. Under **Data Acquisition**, select **Download Official Data**. Define the area
+   through coordinates, a polygon file or **Open Map Selector**, which opens a
+   browser map for drawing the boundary.
+2. Click **Refresh Availability**. Choose an elevation source and, optionally, an
+   imagery source. **Native**, the default, preserves source spacing. **Auto** can
+   use a coarser output grid for larger areas.
+3. Click **Download and Prepare**. Once preparation finishes, open **Terrain Creation**
+   and click **Create Terrain**.
+4. Adjust displacement and subdivision under **Imported Terrain**. The resulting
+   collection contains aligned terrain tiles at one metre per Blender unit, with
+   source and attribution metadata. Export the prepared rasters as GeoTIFFs through
+   **Export Prepared Rasters**.
+
+The initial mesh is light: increase viewport or render subdivision to reveal more
+of the prepared heightmap. Pack imagery into the `.blend` for portable scenes, or
+use **Bake and Merge Terrain** to replace the editable tiles with one evaluated mesh.
+
+Small initial areas make it easier to assess detail and processing requirements
+before preparing a larger scene.
+
+**Local raster workflow:** Under **Data Acquisition**, select **Use Local Rasters**.
+Select a compatible tiled Float32 elevation GeoTIFF or a folder of aligned tiles.
+Optionally add an orthophoto in the same projected coordinate system covering the
+elevation area. Click **Refresh Local Sources**, **Prepare Local Data**, then
+**Create Terrain**.
+[Supported local formats and georeferencing](docs/README.md#local-rasters).
+
+## License and attribution
+
+BlenderTerrain is distributed under GPL-3.0-or-later. Each geographic dataset
+retains its own terms and attribution requirements. Published scenes, renders and
+exported datasets must include the credits required by the sources used.
+[Provider licenses and credits](docs/README.md#licensing-and-attribution).
+
+<details>
+<summary>Development and tests</summary>
+
+From the repository root, install the development dependencies in a Python virtual
+environment and run:
+
+```sh
+python -m pip install -e ".[dev]"
+python -m pytest
+python -m ruff check blender_terrain tests scripts
+python -m mypy blender_terrain
 ```
 
-Install the resulting ZIP from Blender through **Edit > Preferences > Get
-Extensions > Install from Disk**. Enable Blender online access, select a cache
-directory in the extension preferences, and open **3D View > Sidebar > Terrain**.
-Run `Validate ROI`, `Discover Sources`, `Download Data`, and `Create Terrain` in
-that order. `Balanced` is the recommended resource profile. `Large` permits a
-larger processing budget but does not bypass the per-object mesh safeguards and
-can exhaust RAM or GPU memory. The **Cache** panel reports disk use by category;
-its cleanup actions require confirmation and are disabled while a job is active.
-A useful manual check is to validate a small ROI, discover and download its
-sources, create the terrain, adjust its displacement, save the `.blend`, and
-open it again before testing a larger area.
+Portable geospatial modules remain independent of Blender. Blender integration
+checks are provided in [scripts/smoke_test_blender.py](scripts/smoke_test_blender.py)
+and [scripts/smoke_test_installed_extension.py](scripts/smoke_test_installed_extension.py).
+They run inside Blender with the required dependencies available. Online provider
+diagnostics are opt-in and separate from the default test suite.
 
-## Development
+</details>
 
-The portable checks require Python 3.11 or later:
+## Gallery
 
-```text
-python -m unittest discover -s tests -v
-```
 
-Optional development tools are declared in `pyproject.toml`. Online tests will
-always be opt-in and must never perform large downloads by default.
+![Terrain render of Ordesa Valley in the Spanish Pyrenees](docs/media/ordesa-valley-spain.webp)
 
-The read-only catalog diagnostic is explicitly enabled with:
 
-```text
-python -m scripts.discover_cnig --product MDT02 --online
-python -m scripts.discover_cnig --product MDS02 --online
-python -m scripts.discover_cnig --product PNOA_MA --online
-```
+![Terrain render of Portsmouth and its harbour in England](docs/media/portsmouth-england.webp)
 
-An explicit `--download-one` mode exists for controlled provider validation.
-Complete MDT02 and MDS02 samples were downloaded and validated on 2026-08-19
-through the first-party CNIG initialization and delivery endpoints.
 
-PNOA results can contain several revisions with the same filename. A research
-download must therefore select the exact identifier printed by discovery:
-
-```text
-python -m scripts.discover_cnig --product PNOA_MA --online --sequential-id 12570809 --download-directory .artifacts/pnoa-sample
-```
-
-That command downloads a large source image and is never run by the test suite.
-A complete 2024 Valencia PNOA sample was downloaded and validated on 2026-08-20.
-
-The opt-in WMS check fetches current capabilities and can download a 512 by 512
-PNG control image:
-
-```text
-python -m scripts.check_pnoa_wms --online --download-directory .artifacts/pnoa-wms-control
-```
-
-The control image was compared with the corresponding pixels in the downloaded
-PNOA source and matched exactly, including orientation.
-
-Elevation bounds are expanded to outer pixel edges so an ROI never loses its
-border pixels. Mosaic output is limited to 16777216 pixels by default and keeps
-a per-pixel source index. Overlapping valid elevation values use explicit source
-order and produce conflict counts and a maximum difference instead of silently
-hiding provider seams.
-
-## License
-
-Code is licensed under GPL-3.0-or-later. Official geographic data is not part of
-the code license and retains the terms published by its provider.
+![Terrain render of Valencia and its port in Spain](docs/media/valencia-spain.webp)

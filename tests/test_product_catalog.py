@@ -15,7 +15,7 @@ from blender_terrain.catalog import (
 )
 from blender_terrain.catalog.loader import load_catalog_documents
 from blender_terrain.core.roi import BBoxWGS84
-from blender_terrain.models import DatasetProduct
+from blender_terrain.providers.spain.cnig_models import DatasetProduct
 
 
 def test_catalog_contains_existing_spanish_products() -> None:
@@ -37,9 +37,16 @@ def test_bundled_catalog_uses_its_runtime_package_namespace(monkeypatch) -> None
 
     monkeypatch.setattr(loader, "files", capture)
 
-    load_bundled_catalog()
-
-    assert requested == [f"{loader.__package__}.data"]
+    load_bundled_catalog.cache_clear()
+    try:
+        first = load_bundled_catalog()
+        for _ in range(10):
+            assert load_bundled_catalog() == first
+    finally:
+        load_bundled_catalog.cache_clear()
+    assert requested == [f"{loader.__package__}.data"], (
+        "Repeated UI reads must not reopen TOML files"
+    )
 
 
 def test_global_product_semantics_cannot_confuse_dtm_and_dsm() -> None:
@@ -56,6 +63,11 @@ def test_global_product_semantics_cannot_confuse_dtm_and_dsm() -> None:
     assert glo30.capabilities.semantics is SemanticConfidence.DSM
     assert worldcover.capabilities.kind is DatasetKind.IMAGERY
     assert worldcover.version == "2021"
+    sentinel = catalog.product("SENTINEL2_L2A")
+    assert sentinel.capabilities.kind is DatasetKind.IMAGERY
+    assert sentinel.capabilities.temporal is True
+    assert sentinel.capabilities.native_resolution_m == 10.0
+    assert sentinel.selectable
     assert gebco.capabilities.kind is DatasetKind.BATHYMETRY
     assert gebco.capabilities.semantics is SemanticConfidence.BATHYMETRY
     assert gebco.capabilities.acquisition_mode.value == "opendap"
@@ -71,9 +83,52 @@ def test_researched_products_are_not_selectable() -> None:
         if product.implementation_status is ImplementationStatus.RESEARCHED
     )
 
-    assert {product.jurisdiction for product in researched} == {"CH"}
+    assert {product.jurisdiction for product in researched} == {
+        "GB-ENG",
+        "GB-SCT",
+    }
     assert researched
     assert not any(product.selectable for product in researched)
+
+
+def test_swiss_products_declare_verified_stac_contracts() -> None:
+    catalog = load_bundled_catalog()
+    dtm = catalog.product("CH_SWISSALTI3D")
+    dsm = catalog.product("CH_SWISSSURFACE3D_RASTER")
+    imagery = catalog.product("CH_SWISSIMAGE_DOP10")
+
+    assert {product.provider_id for product in (dtm, dsm, imagery)} == {"swisstopo"}
+    assert {product.capabilities.acquisition_mode.value for product in (dtm, dsm, imagery)} == {
+        "stac"
+    }
+    assert all(product.capabilities.supports_roi_window for product in (dtm, dsm, imagery))
+    assert all(product.capabilities.supports_http_range for product in (dtm, dsm, imagery))
+    assert imagery.endpoint.endswith("/collections/ch.swisstopo.swissimage-dop10")
+    assert dtm.selectable
+    assert dsm.selectable
+    assert imagery.selectable
+
+
+def test_environment_agency_aerial_stays_disabled_without_ecw_decoder() -> None:
+    product = load_bundled_catalog().product("GB_ENG_EA_VERTICAL_AERIAL")
+
+    assert product.capabilities.kind is DatasetKind.IMAGERY
+    assert product.capabilities.native_resolution_m == 0.1
+    assert not product.capabilities.supports_roi_window
+    assert not product.capabilities.supports_http_range
+    assert not product.selectable
+    assert any("ECW" in limitation for limitation in product.coverage.limitations)
+
+
+def test_nnrcmp_aerial_records_verified_access_constraints() -> None:
+    product = load_bundled_catalog().product("GB_NNRCMP_ORTHO_AERIAL")
+
+    assert product.capabilities.kind is DatasetKind.IMAGERY
+    assert product.capabilities.semantics is SemanticConfidence.ORTHOPHOTO
+    assert product.capabilities.requires_auth
+    assert product.coverage.requires_discovery
+    assert not product.selectable
+    assert any("session-bound" in item for item in product.coverage.limitations)
 
 
 def test_french_products_declare_executable_wms_contracts() -> None:
@@ -100,6 +155,53 @@ def test_french_products_declare_executable_wms_contracts() -> None:
         for product in (rge_alti, mns, ortho)
     )
     assert all(product.selectable for product in (rge_alti, mns, ortho))
+
+
+def test_english_products_declare_experimental_wcs_contracts() -> None:
+    catalog = load_bundled_catalog()
+    dtm = catalog.product("GB_ENG_EA_LIDAR_COMPOSITE_1M_DTM")
+    dsm = catalog.product("GB_ENG_EA_LIDAR_COMPOSITE_1M_DSM_LAST_RETURN")
+
+    assert dtm.wcs is not None
+    assert dsm.wcs is not None
+    assert dtm.wcs.version == "2.0.1"
+    assert dtm.wcs.crs_epsg == 27700
+    assert dtm.wcs.maximum_dimension == 2048
+    assert dtm.wcs.subsetting_crs_epsg == 4326
+    assert dtm.wcs.output_crs_epsg == 4326
+    assert dtm.wcs.nodata is not None
+    assert dtm.wcs.coverage_id.endswith("Lidar_Composite_Elevation_DTM_1m")
+    assert dsm.wcs.coverage_id.endswith("Lidar_Composite_Elevation_LZ_DSM_1m")
+    assert dtm.selectable
+    assert dsm.selectable
+
+
+def test_uk_catalog_models_four_independent_authorities() -> None:
+    catalog = load_bundled_catalog()
+    uk = tuple(product for product in catalog.products if product.jurisdiction.startswith("GB-"))
+
+    assert {product.jurisdiction for product in uk} == {
+        "GB-ENG",
+        "GB-NIR",
+        "GB-SCT",
+        "GB-WLS",
+    }
+    assert {product.provider_id for product in uk} == {
+        "datamap_wales",
+        "environment_agency",
+        "nnrcmp",
+        "osni",
+        "scottish_remote_sensing",
+    }
+    assert {product.id for product in uk if product.selectable} == {
+        "GB_ENG_EA_LIDAR_COMPOSITE_1M_DSM_LAST_RETURN",
+        "GB_ENG_EA_LIDAR_COMPOSITE_1M_DTM",
+        "GB_SCT_SRSP_PHASE1_DSM",
+        "GB_SCT_SRSP_PHASE1_DTM",
+        "GB_NIR_OSNI_10M_DTM",
+        "GB_WLS_DMW_LIDAR_1M_32F_DTM",
+        "GB_WLS_DMW_LIDAR_1M_32F_DSM",
+    }
 
 
 def test_selectable_products_have_commercial_safe_license_metadata() -> None:

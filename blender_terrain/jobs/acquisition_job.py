@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any
 from uuid import UUID
 
@@ -17,6 +17,7 @@ from ..catalog import (
     SelectionBundle,
     SelectionMode,
 )
+from ..core.planning import MAX_ELEVATION_SAMPLES, MAX_IMAGERY_PIXELS
 from ..core.roi import BBoxWGS84, RegionOfInterest
 from ..errors import JobFormatError
 
@@ -30,11 +31,11 @@ class AcquisitionJob:
     task_id: str
     import_id: str
     plan: AcquisitionPlan
-    maximum_elevation_samples: int = 16_777_216
+    maximum_elevation_samples: int = MAX_ELEVATION_SAMPLES
     region: RegionOfInterest | None = None
     manual_tile_rows: int | None = None
     manual_tile_columns: int | None = None
-    maximum_imagery_pixels: int = 67_108_864
+    maximum_imagery_pixels: int = MAX_IMAGERY_PIXELS
 
     def __post_init__(self) -> None:
         try:
@@ -48,6 +49,14 @@ class AcquisitionJob:
             raise JobFormatError("Maximum imagery pixels must be positive")
         if self.region is not None and self.region.bounds != self.plan.request.roi:
             raise JobFormatError("ROI geometry bounds do not match the acquisition plan")
+        if self.region is None:
+            object.__setattr__(self, "region", self.plan.request.geometry)
+        if self.plan.request.region != self.region:
+            if self.plan.request.geometry != RegionOfInterest.from_bbox(self.plan.request.roi):
+                raise JobFormatError("Job and request ROI geometries differ")
+            object.__setattr__(self, "plan", replace(
+                self.plan, request=replace(self.plan.request, region=self.region)
+            ))
         manual_values = (self.manual_tile_rows, self.manual_tile_columns)
         if (manual_values[0] is None) != (manual_values[1] is None) or any(
             value is not None and not 1 <= value <= 64 for value in manual_values
@@ -135,7 +144,7 @@ class AcquisitionJob:
             task_id = payload["task_id"]
             import_id = payload["import_id"]
             maximum_samples = payload["maximum_elevation_samples"]
-            maximum_imagery_pixels = payload.get("maximum_imagery_pixels", 67_108_864)
+            maximum_imagery_pixels = payload.get("maximum_imagery_pixels", MAX_IMAGERY_PIXELS)
             raw_region = payload.get("roi_geometry_wgs84")
             region = (
                 None

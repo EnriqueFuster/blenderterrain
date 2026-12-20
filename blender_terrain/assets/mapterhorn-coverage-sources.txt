@@ -1,0 +1,27 @@
+Mapterhorn national source coverage used by BlenderTerrain
+
+Sources: https://mapterhorn.com/attribution/
+Distribution: https://github.com/mapterhorn/mapterhorn/blob/main/distribution/README.md
+Retrieved: 12 December 2026
+License: Creative Commons Attribution 4.0, https://creativecommons.org/licenses/by/4.0/
+
+mapterhorn_pt.json.gz
+Producer: Direção-Geral do Território (DGT)
+Credit: Fonte: Direção-Geral do Território (DGT), CC BY 4.0
+Source: coverage.gpkg in https://download.mapterhorn.com/sources/pt.tar
+Published archive MD5: af2f921fa2ee0a14a7c82db587a7329d
+License evidence: https://github.com/mapterhorn/mapterhorn/blob/main/source-catalog/pt/LICENSE.pdf
+
+mapterhorn_ptmadeira.json.gz
+Producer: Instituto Geográfico Português / madeira.gov.pt
+Credit: Instituto Geográfico Português / madeira.gov.pt, CC BY 4.0
+Source: coverage.gpkg in https://download.mapterhorn.com/sources/ptmadeira.tar
+Published archive MD5: 78f9f9e643a8abeb7ee4ede7a875f00f
+License evidence: https://github.com/mapterhorn/mapterhorn/blob/main/source-catalog/ptmadeira/LICENSE.pdf
+
+Modifications: polygon coordinates quantized to millimetres in their native
+projected CRS, delta-encoded and gzip-compressed. Elevation values are not stored
+in these footprint assets. Each asset retains its source CRS and archive identity.
+Rebuild with scripts/build_mapterhorn_coverage.py from the repository root;
+its required arguments are the extracted coverage.gpkg, source id, archive MD5
+and destination asset. Runtime clips footprints before projecting to WGS84.

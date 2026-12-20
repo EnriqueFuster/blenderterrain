@@ -6,8 +6,10 @@ from pathlib import Path
 from uuid import uuid4
 
 import numpy as np
+import pytest
 
 from blender_terrain.catalog import (
+    AcquisitionPlan,
     AcquisitionRequest,
     Catalog,
     DatasetKind,
@@ -37,8 +39,9 @@ from blender_terrain.jobs.worker import (
     prepare_confirmed_imagery,
     run_confirmed_acquisition_job,
 )
-from blender_terrain.models import DatasetProduct, ProjectedBounds
-from blender_terrain.providers.spain_crs import split_spain_bbox_by_utm_zone
+from blender_terrain.models import ProjectedBounds
+from blender_terrain.providers.spain.cnig_models import DatasetProduct
+from blender_terrain.providers.spain.spain_crs import split_spain_bbox_by_utm_zone
 
 
 class Acquirer:
@@ -63,7 +66,7 @@ class Acquirer:
         )
 
 
-def test_worker_constructs_only_adapters_locked_in_the_plan(tmp_path: Path) -> None:
+def test_worker_constructs_only_adapters_locked_in_the_plan(tmp_path: Path, monkeypatch) -> None:
     catalog = load_bundled_catalog()
     product = catalog.product("COPERNICUS_GLO30_2021")
     catalog = Catalog(
@@ -90,9 +93,11 @@ def test_worker_constructs_only_adapters_locked_in_the_plan(tmp_path: Path) -> N
     )
     requested: list[tuple[str, ...]] = []
     acquirer = Acquirer()
+    clock = {"seconds": 0.0}
 
     def factory(provider_ids: tuple[str, ...]) -> dict[str, RasterAcquirer]:
         requested.append(provider_ids)
+        clock["seconds"] += 2.0
         return {"copernicus_dem": acquirer}
 
     result = acquire_confirmed_sources(plan, tmp_path, acquirer_factory=factory)
@@ -135,6 +140,9 @@ def test_worker_constructs_only_adapters_locked_in_the_plan(tmp_path: Path) -> N
     def terrain_processor(paths, import_plan, progress_callback=None, **kwargs):
         tile = import_plan.tiles_for_grid(0)[0]
         if progress_callback is not None:
+            progress_callback(0, 1)
+        clock["seconds"] += 3.0
+        if progress_callback is not None:
             progress_callback(1, 1)
         return (
             ProcessedElevationTile(
@@ -148,6 +156,7 @@ def test_worker_constructs_only_adapters_locked_in_the_plan(tmp_path: Path) -> N
             ),
         )
 
+    monkeypatch.setattr("blender_terrain.jobs.worker.perf_counter", lambda: clock["seconds"])
     state = run_confirmed_acquisition_job(
         job_path,
         acquirer_factory=factory,
@@ -158,6 +167,10 @@ def test_worker_constructs_only_adapters_locked_in_the_plan(tmp_path: Path) -> N
     assert state.value == "COMPLETE"
     assert payload["request"]["product"] == "COPERNICUS_GLO30_2021"
     assert Path(payload["processed_elevation"][0]["path"]).is_file()
+    assert payload["timings_seconds"]["total"] == 5.0
+    assert payload["timings_seconds"]["elevation_download"] == 2.0
+    assert payload["timings_seconds"]["elevation_process"] == 3.0
+    assert payload["timings_seconds"]["output"] == 0.0
 
 
 def test_worker_delivers_independently_selected_elevation_bathymetry_and_imagery(
@@ -332,8 +345,9 @@ def test_worker_delivers_independently_selected_elevation_bathymetry_and_imagery
     assert any(event["state"] == "DOWNLOADING_IMAGERY" for event in events)
 
 
+@pytest.mark.parametrize('marine', [True, False])
 def test_worker_builds_confirmed_bathymetry_when_glo30_has_no_ocean_data(
-    tmp_path: Path,
+    tmp_path: Path, marine: bool,
 ) -> None:
     catalog = load_bundled_catalog()
     roi = BBoxWGS84(1.5, 54.5, 1.502, 54.502)
@@ -405,6 +419,8 @@ def test_worker_builds_confirmed_bathymetry_when_glo30_has_no_ocean_data(
             elevation_path = cache_directory / "bathymetry.npy"
             tid_path = cache_directory / "tid.npy"
             values = np.linspace(-40.0, -15.0, 32 * 32, dtype=np.float32).reshape(32, 32)
+            if not marine:
+                values *= -1.0
             write_elevation_window(elevation_path, values, bounds, -32768.0)
             write_elevation_window(
                 tid_path,
@@ -433,13 +449,17 @@ def test_worker_builds_confirmed_bathymetry_when_glo30_has_no_ocean_data(
     payload = json.loads(job_path.with_name("result.json").read_text(encoding="utf-8"))
     events = (job_path.with_name("events.jsonl")).read_text(encoding="utf-8")
 
+    if not marine:
+        assert state.value == 'NO_COVERAGE'
+        assert 'no valid marine bathymetry' in payload['error']
+        return
     assert state.value == "COMPLETE_WITH_WARNINGS"
     assert payload["elevation_paths"] == []
     assert payload["imagery_paths"] == []
     assert payload["bathymetry"]
     assert payload["processed_elevation"]
     assert payload["sources"][0]["product_id"] == "GEBCO_2026"
-    assert "Downloading GEBCO bathymetry" in events
+    assert "Downloading selected bathymetry source" in events
     assert "continuing without texture" in events
     assert any("has no data for this ROI" in warning for warning in payload["warnings"])
     assert any("no imagery" in warning for warning in payload["warnings"])
@@ -524,11 +544,11 @@ def test_worker_prepares_confirmed_bathymetry_without_changing_provider(
     assert prepared.acquired.product_id == "GEBCO_2026"
     assert len(prepared.tiles) == import_plan.terrain_tile_count
     assert all(np.all(tile.elevation == -50.0) for tile in prepared.tiles)
-    assert all(set(np.unique(tile.tid)) == {11} for tile in prepared.tiles)
+    assert all(set(np.unique(tile.classification)) == {11} for tile in prepared.tiles)
 
 
 def test_worker_prepares_confirmed_pnoa_tiles_without_global_fallback(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch,
 ) -> None:
     catalog = load_bundled_catalog()
     roi = BBoxWGS84(-0.381, 39.469, -0.379, 39.471)
@@ -571,13 +591,16 @@ def test_worker_prepares_confirmed_pnoa_tiles_without_global_fallback(
                 progress_callback(path.stat().st_size, path.stat().st_size)
             return path
 
+    monkeypatch.setattr(
+        "blender_terrain.providers.spain.pnoa_imagery.PNOAWMSClient", FakePnoaClient
+    )
+
     prepared = prepare_confirmed_imagery(
         plan,
         catalog,
         import_plan,
         tmp_path,
         tmp_path / "imagery",
-        pnoa_factory=FakePnoaClient,
     )
 
     assert prepared is not None
@@ -658,3 +681,71 @@ def test_worker_uses_projected_bd_ortho_without_reprojection(tmp_path: Path) -> 
     assert prepared.tiles[0].path == tmp_path / "ortho.png"
     assert prepared.tiles[0].bounds.epsg == 2154
     assert prepared.tiles[0].gsd_metres == 5.0
+
+
+def test_worker_prepares_confirmed_sentinel2_imagery(tmp_path: Path) -> None:
+    catalog = load_bundled_catalog()
+    roi = BBoxWGS84(-0.151, 51.499, -0.149, 51.501)
+    policy = "2026-06-01T00:00:00Z/2026-09-01T00:00:00Z;cloud=20"
+    request = AcquisitionRequest(
+        roi, (LayerRequest(DatasetKind.IMAGERY, 10.0, policy),)
+    )
+    selection = ProductSelection(
+        "sentinel2",
+        "SENTINEL2_L2A",
+        DatasetKind.IMAGERY,
+        SelectionMode.MANUAL,
+        True,
+        policy,
+    )
+    plan = AcquisitionPlan(request, SelectionBundle((selection,)))
+    import_plan = create_import_plan(
+        roi,
+        "COPERNICUS_GLO30_2021",
+        30.0,
+        True,
+        10.0,
+        native_resolution_override=30.0,
+        use_global_utm=True,
+    )
+
+    class FakeSentinel2Acquirer:
+        def acquire(
+            self,
+            selection,
+            request,
+            roi,
+            cache_directory,
+            progress_callback=None,
+            cancellation_requested=lambda: False,
+        ):
+            path = cache_directory / "sentinel2.npy"
+            data = np.empty((32, 32, 4), dtype=np.float32)
+            data[:, :, :3] = (0.10, 0.20, 0.30)
+            data[:, :, 3] = 4.0
+            write_imagery_window(
+                path,
+                data,
+                ProjectedBounds(roi.west, roi.south, roi.east, roi.north, 4326),
+                0.0,
+                ("B02", "B03", "B04", "SCL"),
+            )
+            return AcquiredRasterLayer(
+                "sentinel2", "SENTINEL2_L2A", DatasetKind.IMAGERY, (path,)
+            )
+
+    prepared = prepare_confirmed_imagery(
+        plan,
+        catalog,
+        import_plan,
+        tmp_path,
+        tmp_path / "processed",
+        acquirer_factory=lambda provider_ids: {
+            "sentinel2": FakeSentinel2Acquirer()
+        },
+    )
+
+    assert prepared is not None
+    assert prepared.acquired.provider_id == "sentinel2"
+    assert prepared.tiles
+    assert all(tile.path.name.startswith("sentinel2_l2a_") for tile in prepared.tiles)

@@ -5,6 +5,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
+import pytest
+
 from blender_terrain.catalog import (
     AcquisitionPlan,
     AcquisitionRequest,
@@ -23,6 +25,30 @@ from blender_terrain.jobs.storage import (
     read_progress_events,
     write_acquisition_job,
 )
+
+
+def test_result_publication_is_immutable_when_interleaved(tmp_path, monkeypatch):
+    import json
+
+    from blender_terrain.errors import JobFormatError
+    from blender_terrain.jobs import storage
+
+    path = tmp_path / "result.json"
+    original = storage.finalize_part
+    entered = False
+
+    def competing_publish(part, destination):
+        nonlocal entered
+        if not entered:
+            entered = True
+            storage.write_result(path, {"winner": 2})
+        original(part, destination)
+
+    monkeypatch.setattr(storage, "finalize_part", competing_publish)
+    with pytest.raises(JobFormatError, match="overwrite"):
+        storage.write_result(path, {"winner": 1})
+    assert json.loads(path.read_text())["winner"] == 2
+    assert not list(tmp_path.glob("*.part"))
 
 
 class ProgressStorageTests(unittest.TestCase):

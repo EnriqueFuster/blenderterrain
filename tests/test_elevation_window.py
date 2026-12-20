@@ -14,6 +14,30 @@ from blender_terrain.io.elevation_window import (
 from blender_terrain.models import ProjectedBounds
 
 
+def test_losing_writer_cannot_remove_another_published_window(tmp_path, monkeypatch):
+    from blender_terrain.errors import DownloadIntegrityError
+    from blender_terrain.io import elevation_window
+
+    path = tmp_path / "window.npy"
+    bounds = ProjectedBounds(0, 0, 2, 2, 4326)
+    original = elevation_window.finalize_part
+    entered = False
+
+    def competing_publish(part, destination):
+        nonlocal entered
+        if not entered:
+            entered = True
+            write_elevation_window(path, np.full((2, 2), 7, np.float32), bounds, -9999)
+        original(part, destination)
+
+    monkeypatch.setattr(elevation_window, "finalize_part", competing_publish)
+    with pytest.raises(DownloadIntegrityError):
+        write_elevation_window(path, np.ones((2, 2), np.float32), bounds, -9999)
+    assert elevation_window_is_valid(path)
+    np.testing.assert_array_equal(np.load(path), np.full((2, 2), 7, np.float32))
+    assert not list(tmp_path.glob("*.part"))
+
+
 def test_round_trips_a_georeferenced_float32_window(tmp_path: Path) -> None:
     path = tmp_path / "window.npy"
     data = np.arange(20, dtype=np.float32).reshape(4, 5)

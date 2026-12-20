@@ -11,7 +11,7 @@ evidence_urls = ["https://centrodedescargas.cnig.es/CentroDescargas/locale?reque
 reliability_score = 80
 network_cost_score = 90
 capabilities = { kind = "dtm", native_resolution_m = 0.5, semantics = "derived_dtm", authoritative = true, acquisition_mode = "catalog_tiles", supports_roi_window = false, supports_http_range = false, requires_auth = false, uncertainty_available = false, temporal = false }
-coverage = { bounds = [[-10.0, 35.0, 5.0, 44.5], [-18.5, 27.0, -13.0, 30.5]], requires_discovery = true, limitations = ["Third coverage is incomplete and must be checked by ROI"] }
+coverage = { search_territories = ["ESP"], bounds = [[-10.0, 35.0, 5.0, 44.5], [-18.5, 27.0, -13.0, 30.5]], requires_discovery = true, limitations = ["Third coverage is incomplete and must be checked by ROI"] }
 license = { identifier = "CC-BY-4.0", commercial_use = true, derivatives = true, redistribution = true, share_alike = false, attribution_required = true, attribution_text = "Instituto Geográfico Nacional de España" }
 
 [[products]]
@@ -27,7 +27,7 @@ evidence_urls = ["https://centrodedescargas.cnig.es/CentroDescargas/locale?reque
 reliability_score = 92
 network_cost_score = 70
 capabilities = { kind = "dtm", native_resolution_m = 2.0, semantics = "derived_dtm", authoritative = true, acquisition_mode = "catalog_tiles", supports_roi_window = false, supports_http_range = false, requires_auth = false, uncertainty_available = false, temporal = false }
-coverage = { bounds = [[-10.0, 35.0, 5.0, 44.5], [-18.5, 27.0, -13.0, 30.5]], requires_discovery = true, limitations = ["Exact sheet coverage is confirmed by CNIG discovery"] }
+coverage = { search_territories = ["ESP"], bounds = [[-10.0, 35.0, 5.0, 44.5], [-18.5, 27.0, -13.0, 30.5]], requires_discovery = true, limitations = ["Exact sheet coverage is confirmed by CNIG discovery"] }
 license = { identifier = "CC-BY-4.0", commercial_use = true, derivatives = true, redistribution = true, share_alike = false, attribution_required = true, attribution_text = "Instituto Geográfico Nacional de España" }
 
 [[products]]
@@ -43,7 +43,7 @@ evidence_urls = ["https://centrodedescargas.cnig.es/CentroDescargas/locale?reque
 reliability_score = 90
 network_cost_score = 55
 capabilities = { kind = "dtm", native_resolution_m = 5.0, semantics = "derived_dtm", authoritative = true, acquisition_mode = "catalog_tiles", supports_roi_window = false, supports_http_range = false, requires_auth = false, uncertainty_available = false, temporal = false }
-coverage = { bounds = [[-10.0, 35.0, 5.0, 44.5], [-18.5, 27.0, -13.0, 30.5]], requires_discovery = true, limitations = ["Exact sheet coverage is confirmed by CNIG discovery"] }
+coverage = { search_territories = ["ESP"], bounds = [[-10.0, 35.0, 5.0, 44.5], [-18.5, 27.0, -13.0, 30.5]], requires_discovery = true, limitations = ["Exact sheet coverage is confirmed by CNIG discovery"] }
 license = { identifier = "CC-BY-4.0", commercial_use = true, derivatives = true, redistribution = true, share_alike = false, attribution_required = true, attribution_text = "Instituto Geográfico Nacional de España" }
 
 [[products]]
@@ -59,7 +59,7 @@ evidence_urls = ["https://centrodedescargas.cnig.es/CentroDescargas/locale?reque
 reliability_score = 88
 network_cost_score = 25
 capabilities = { kind = "dtm", native_resolution_m = 25.0, semantics = "derived_dtm", authoritative = true, acquisition_mode = "catalog_tiles", supports_roi_window = false, supports_http_range = false, requires_auth = false, uncertainty_available = false, temporal = false }
-coverage = { bounds = [[-10.0, 35.0, 5.0, 44.5], [-18.5, 27.0, -13.0, 30.5]], requires_discovery = true, limitations = ["Exact sheet coverage is confirmed by CNIG discovery"] }
+coverage = { search_territories = ["ESP"], bounds = [[-10.0, 35.0, 5.0, 44.5], [-18.5, 27.0, -13.0, 30.5]], requires_discovery = true, limitations = ["Exact sheet coverage is confirmed by CNIG discovery"] }
 license = { identifier = "CC-BY-4.0", commercial_use = true, derivatives = true, redistribution = true, share_alike = false, attribution_required = true, attribution_text = "Instituto Geográfico Nacional de España" }
 
 [[products]]
@@ -75,7 +75,7 @@ evidence_urls = ["https://centrodedescargas.cnig.es/CentroDescargas/locale?reque
 reliability_score = 86
 network_cost_score = 10
 capabilities = { kind = "dtm", native_resolution_m = 200.0, semantics = "derived_dtm", authoritative = true, acquisition_mode = "catalog_tiles", supports_roi_window = false, supports_http_range = false, requires_auth = false, uncertainty_available = false, temporal = false }
-coverage = { bounds = [[-10.0, 35.0, 5.0, 44.5], [-18.5, 27.0, -13.0, 30.5]], requires_discovery = true, limitations = ["Exact sheet coverage is confirmed by CNIG discovery"] }
+coverage = { search_territories = ["ESP"], bounds = [[-10.0, 35.0, 5.0, 44.5], [-18.5, 27.0, -13.0, 30.5]], requires_discovery = true, limitations = ["Exact sheet coverage is confirmed by CNIG discovery"] }
 license = { identifier = "CC-BY-4.0", commercial_use = true, derivatives = true, redistribution = true, share_alike = false, attribution_required = true, attribution_text = "Instituto Geográfico Nacional de España" }
 
 [[products]]
@@ -91,7 +91,7 @@ evidence_urls = ["https://centrodedescargas.cnig.es/CentroDescargas/locale?reque
 reliability_score = 78
 network_cost_score = 90
 capabilities = { kind = "dsm", native_resolution_m = 0.5, semantics = "dsm", authoritative = true, acquisition_mode = "catalog_tiles", supports_roi_window = false, supports_http_range = false, requires_auth = false, uncertainty_available = false, temporal = false }
-coverage = { bounds = [[-10.0, 35.0, 5.0, 44.5], [-18.5, 27.0, -13.0, 30.5]], requires_discovery = true, limitations = ["Third coverage is incomplete and must be checked by ROI"] }
+coverage = { search_territories = ["ESP"], bounds = [[-10.0, 35.0, 5.0, 44.5], [-18.5, 27.0, -13.0, 30.5]], requires_discovery = true, limitations = ["Third coverage is incomplete and must be checked by ROI"] }
 license = { identifier = "CC-BY-4.0", commercial_use = true, derivatives = true, redistribution = true, share_alike = false, attribution_required = true, attribution_text = "Instituto Geográfico Nacional de España" }
 
 [[products]]
@@ -107,7 +107,7 @@ evidence_urls = ["https://centrodedescargas.cnig.es/CentroDescargas/locale?reque
 reliability_score = 90
 network_cost_score = 70
 capabilities = { kind = "dsm", native_resolution_m = 2.0, semantics = "dsm", authoritative = true, acquisition_mode = "catalog_tiles", supports_roi_window = false, supports_http_range = false, requires_auth = false, uncertainty_available = false, temporal = false }
-coverage = { bounds = [[-10.0, 35.0, 5.0, 44.5], [-18.5, 27.0, -13.0, 30.5]], requires_discovery = true, limitations = ["Exact sheet coverage is confirmed by CNIG discovery"] }
+coverage = { search_territories = ["ESP"], bounds = [[-10.0, 35.0, 5.0, 44.5], [-18.5, 27.0, -13.0, 30.5]], requires_discovery = true, limitations = ["Exact sheet coverage is confirmed by CNIG discovery"] }
 license = { identifier = "CC-BY-4.0", commercial_use = true, derivatives = true, redistribution = true, share_alike = false, attribution_required = true, attribution_text = "Instituto Geográfico Nacional de España" }
 
 [[products]]
@@ -123,7 +123,7 @@ evidence_urls = ["https://centrodedescargas.cnig.es/CentroDescargas/locale?reque
 reliability_score = 88
 network_cost_score = 55
 capabilities = { kind = "dsm", native_resolution_m = 5.0, semantics = "dsm", authoritative = true, acquisition_mode = "catalog_tiles", supports_roi_window = false, supports_http_range = false, requires_auth = false, uncertainty_available = false, temporal = false }
-coverage = { bounds = [[-10.0, 35.0, 5.0, 44.5], [-18.5, 27.0, -13.0, 30.5]], requires_discovery = true, limitations = ["Exact sheet coverage is confirmed by CNIG discovery"] }
+coverage = { search_territories = ["ESP"], bounds = [[-10.0, 35.0, 5.0, 44.5], [-18.5, 27.0, -13.0, 30.5]], requires_discovery = true, limitations = ["Exact sheet coverage is confirmed by CNIG discovery"] }
 license = { identifier = "CC-BY-4.0", commercial_use = true, derivatives = true, redistribution = true, share_alike = false, attribution_required = true, attribution_text = "Instituto Geográfico Nacional de España" }
 
 [[products]]
@@ -139,5 +139,5 @@ evidence_urls = ["https://www.ign.es/wms-inspire/pnoa-ma?SERVICE=WMS&REQUEST=Get
 reliability_score = 92
 network_cost_score = 45
 capabilities = { kind = "imagery", native_resolution_m = 0.25, semantics = "orthophoto", authoritative = true, acquisition_mode = "wms", supports_roi_window = true, supports_http_range = false, requires_auth = false, uncertainty_available = false, temporal = true }
-coverage = { bounds = [[-10.0, 35.0, 5.0, 44.5], [-18.5, 27.0, -13.0, 30.5]], requires_discovery = true, limitations = ["Acquisition date and native resolution vary spatially"] }
+coverage = { search_territories = ["ESP"], bounds = [[-10.0, 35.0, 5.0, 44.5], [-18.5, 27.0, -13.0, 30.5]], requires_discovery = true, limitations = ["Acquisition date and native resolution vary spatially"] }
 license = { identifier = "CC-BY-4.0", commercial_use = true, derivatives = true, redistribution = true, share_alike = false, attribution_required = true, attribution_text = "Instituto Geográfico Nacional de España" }

@@ -9,12 +9,14 @@ from pathlib import Path
 from typing import Protocol, cast
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+from uuid import uuid4
 
 from ..errors import (
     DownloadIntegrityError,
     JobCancelled,
     ProviderUnavailableError,
 )
+from . import HTTP_USER_AGENT
 from .atomic import finalize_part, safe_destination
 
 RETRYABLE_HTTP_STATUS = {408, 429, 500, 502, 503, 504}
@@ -73,7 +75,7 @@ def download_wms_response(
     destination = safe_destination(cache_directory, filename)
     if destination.exists():
         raise DownloadIntegrityError("WMS destination already exists")
-    part = destination.with_name(destination.name + ".part")
+    part = destination.with_name(f"{destination.name}.{uuid4().hex}.part")
     part.unlink(missing_ok=True)
     client = opener or build_wms_opener()
     wait = sleeper or time.sleep
@@ -122,7 +124,7 @@ def _download_once(
 ) -> None:
     request = Request(
         url,
-        headers={"User-Agent": "BlenderTerrain/0.5", "Accept": accept},
+        headers={"User-Agent": HTTP_USER_AGENT, "Accept": accept},
     )
     try:
         with opener.open(request, timeout=timeout_seconds) as response:

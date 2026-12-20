@@ -4,7 +4,6 @@ from .bathymetry_processing import (
     ComposedTerrainTile,
     ProcessedBathymetryTile,
     compose_terrain_bathymetry,
-    process_gebco_tiles,
 )
 from .crs import CRSInfo, ProjectedWorkArea, UTMWorkArea
 from .delivery import TransferProgress
@@ -24,7 +23,10 @@ from .grid import (
 )
 from .heightmap import ElevationRange, calculate_elevation_range, normalize_heightmap
 from .imagery import ImageryTileRequest, plan_imagery_tiles, plan_texture_tiles
-from .imagery_processing import ProcessedImageryTile, process_worldcover_imagery
+from .imagery_processing import (
+    ProcessedImageryTile,
+    process_imagery_windows,
+)
 from .local_elevation import (
     LocalElevationInspection,
     inspect_local_elevation,
@@ -126,8 +128,7 @@ __all__ = [
     "plan_imagery_tiles",
     "plan_texture_tiles",
     "process_elevation_tiles",
-    "process_gebco_tiles",
-    "process_worldcover_imagery",
+    "process_imagery_windows",
     "project_arrays_to_wgs84",
     "project_to_wgs84",
     "project_utm_to_wgs84",
